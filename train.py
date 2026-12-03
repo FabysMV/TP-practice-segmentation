@@ -174,7 +174,7 @@ if __name__ == '__main__':
     plt.legend()
     
     plt.savefig(PLOT_PATH)
-    plt.show()
+    # plt.show()
 
     # save history to csv
     df = pd.DataFrame(H)
