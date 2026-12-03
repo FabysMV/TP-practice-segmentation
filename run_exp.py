@@ -21,11 +21,9 @@ for exp in experiments:
     
     # Construct the command exactly as you would type it in the terminal
     command = [
-        "python", "train.py", 
-        "--model", model, 
-        "--features", features, 
-        "--depth", depth
-    ]
+    "srun", "--gres=shard:1", "--cpus-per-task=8", "--mem=12GB", "--time=01:00:00",
+    "python3", "train.py", "--model", model, "--features", features, "--depth", depth
+]
     
     # Execute the command
     try:
