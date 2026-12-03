@@ -94,7 +94,7 @@ if __name__ == '__main__':
     # model = SimpleConv()
     # model_name = model.__class__.__name__
     cnnet = model.to(config.DEVICE)
-    print(model)
+    # print(model)
 
     # initialize loss function and optimizer
     lossFunc = BCEWithLogitsLoss()
@@ -182,3 +182,7 @@ if __name__ == '__main__':
 
     # serialize the model to disk
     torch.save(cnnet, BEST_MODEL_PATH)
+
+    # Guardar el tamaño del latent space
+    with open(os.path.join(BASE_OUTPUT,f"latent_size_{model_name}.txt"), "w") as f:
+        f.write(str(cnnet.latent_size))

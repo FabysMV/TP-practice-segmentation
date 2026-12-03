@@ -116,6 +116,8 @@ class UNet(Module):
         # process latent space
         x = self.bottleneck(x)
         # Now x is the latent space
+        # ? Save the size of the map to compare later
+        self.latent_size = tuple(x.shape[1:])   # (C, H, W)
         # decoder: loop through the number of channels
         # now, from bottom to up: we concatenate the upsampled with the encoder results
         skip_connections.reverse()
@@ -171,6 +173,9 @@ class HourGlass(Module):
             # TODO: pooling
             x = self.pool(x)
 
+        # Now x is the latent space
+        # ? Save the size of the map to compare later
+        self.latent_size = tuple(x.shape[1:])   # (C, H, W)
         # decoder: loop through the number of channels
         for i in range(len(self.channels) - 1):
             # pass the inputs through the upsampler blocks
