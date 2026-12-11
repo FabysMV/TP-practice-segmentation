@@ -1,0 +1,12 @@
+# modelos entrenados (demasiado grandes para GitHub)
+*.pth
+# Python
+__pycache__/
+*.pyc
+# LaTeX
+*.aux
+*.log
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.out

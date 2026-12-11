@@ -1,0 +1,735 @@
+\documentclass{article}
+\usepackage{graphicx} % Required for inserting images
+\usepackage{booktabs}
+\usepackage{tikz}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{amsmath}
+
+% CODE SETTIGNS %
+% Define a clean, formal code styling
+\definecolor{codegreen}{rgb}{0.25,0.49,0.34}
+\definecolor{codegray}{rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.58,0,0.82}
+\definecolor{codeblue}{rgb}{0.13,0.29,0.53}
+\definecolor{backcolour}{rgb}{0.97,0.97,0.98}
+
+\lstdefinestyle{pythonstyle}{
+    backgroundcolor=\color{backcolour},   
+    commentstyle=\color{codegreen}\itshape,
+    keywordstyle=\color{codeblue}\bfseries,
+    numberstyle=\tiny\color{codegray},
+    stringstyle=\color{codepurple},
+    basicstyle=\ttfamily\footnotesize,
+    breakatwhitespace=false,         
+    breaklines=true,                 
+    captionpos=b,                    
+    keepspaces=true,                 
+    numbers=left,                    
+    numbersep=8pt,                  
+    showspaces=false,                
+    showstringspaces=false,
+    showtabs=false,                  
+    tabsize=4,
+    frame=lines,
+    rulecolor=\color{black!30}
+}
+
+\lstset{style=pythonstyle}
+\usetikzlibrary{arrows.meta, positioning, calc, shapes.geometric}
+\title{Practical Work on Segmentation - HourGlass vs U-Net}
+\author{Fabiola Muñoz Vera \and Pau Gálvez Reina}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\section{Introduction}
+In this practice, we implemented two architectures for image segmentation: HourGlass and U-Net.
+
+\section{Dataset}
+\label{sec:dataset}
+% Breve intro: de dónde vienen los datos (secuencias de baile de TikTok) y qué tarea es
+% (segmentación binaria persona / fondo).
+Before defining our architectures, first we need to describe the chosen dataset for the segmentation task. The dataset is derived from TikTok dance sequences, and the task is to perform binary segmentation, distinguishing the background from the main actor.
+\subsection{Description}
+% - Qué contiene: imágenes RGB + máscaras binarias de la persona.
+% - Número total de imágenes.
+% - Resolución original de las imágenes.
+% - Características: un solo sujeto por imagen, fondos variados, poses, etc.
+The dataset contains RGB images and their corresponding ground-truth masks.
+//
+There are a total of 
+% Figura con algunos ejemplos imagen + máscara (opcional pero recomendable)
+% \begin{figure}[h]
+%     \centering
+%     \includegraphics[width=0.8\linewidth]{dataset_examples.png}
+%     \caption{Examples of images from the dataset and their ground-truth masks.}
+%     \label{fig:dataset_examples}
+% \end{figure}
+
+\subsection{Preprocessing}
+% - Redimensionado a 128x128 (INPUT_IMAGE_HEIGHT/WIDTH en config.py).
+% - Conversión a tensor (valores en [0,1]).
+% - Máscaras: 1 canal (NUM_CLASSES = 1), umbral 0.5 en la predicción.
+% - Data augmentation: ver subsección Data augmentation (solo en train).
+
+\subsection{Train/test split}
+% - Split original del template: 85% train / 15% test, train_test_split frame a frame, random_state = 42.
+% - Problema de esta división -> data leakage (siguiente apartado).
+% - Split final usado: por vídeo. Resultados comparados en la Sección~\ref{sec:leakage_results}.
+% - Batch size = 16.
+% - Conjunto de validación: 15% de los vídeos restantes (VAL_SPLIT), también por vídeo.
+%   El mejor modelo (best_model.pth) se elige por la val loss, nunca por la test loss.
+%   Nº de imágenes/vídeos de train/val/test: sale en el log ([INFO] found ...).
+
+\subsubsection{Data leakage in the frame-level split}
+\label{sec:leakage}
+% Breve explicación de qué es data leakage.
+% - El template hace train_test_split frame a frame.
+% - Las imágenes son frames consecutivos de vídeos (nombre: video_frame.png),
+%   casi idénticos entre sí (misma persona, ropa, fondo, pose parecida).
+% - Datos medidos en test_data.csv del split antiguo:
+%     * 1205 imágenes de test, de 33 vídeos distintos (6-97 frames por vídeo, mediana 36).
+%     * Los frames de test están repartidos por todo el vídeo.
+%     * Separación mediana entre frames de test consecutivos: 5 frames; 71% <= 7 frames.
+%     * Como test es solo el 15%, los frames intermedios están muy probablemente en train.
+% - Consecuencia: el test mide interpolación dentro de vídeos ya vistos, no
+%   generalización a vídeos nuevos -> métricas optimistas.
+
+\subsubsection{Video-level split}
+% - GroupShuffleSplit (scikit-learn), grupo = ID del vídeo.
+% - Todos los frames de un vídeo van o a train o a test, nunca a ambos.
+% - El % de test ya no es exactamente 15% (los vídeos tienen distinta longitud).
+
+% Tabla comparando los dos splits
+% \begin{table}[h]
+%     \centering
+%     \begin{tabular}{lcc}
+%         \toprule
+%         & Frame-level split & Video-level split \\
+%         \midrule
+%         Train images  & $\approx$ 6825 & ... \\
+%         Test images   & 1205 & ... \\
+%         Test videos   & 33 & ... \\
+%         Test fraction & 15\% & ... \\
+%         \bottomrule
+%     \end{tabular}
+%     \caption{Comparison of the two data splits.}
+%     \label{tab:splits}
+% \end{table}
+
+\subsection{Data augmentation}
+\label{sec:augmentation}
+% Motivación:
+% - Sin augmentation, las máscaras predichas eran malas en test: el modelo segmentaba
+%   por color/textura (p.ej. 00029_0085 sale casi invertida) y no por la forma de la persona.
+% - Pocos vídeos (~23 personas en train) -> poca variedad de ropa, fondos, iluminación.
+%
+% Qué se hace (model/dataset.py, activado con AUGMENT en config.py):
+% - Solo en el conjunto de train; val y test sin tocar.
+% - Al vuelo: transformación aleatoria distinta en cada época.
+% - Geométricas (mismos parámetros en imagen y máscara):
+%     * Volteo horizontal (p = 0.5).
+%     * Random resized crop: escala 0.7-1.0, reescalado a 128x128.
+%     * Rotación aleatoria en [-10, 10] grados.
+% - Fotométricas (solo imagen):
+%     * ColorJitter: brillo/contraste/saturación 0.4, tono 0.05.
+%     * Escala de grises con p = 0.1.
+% - Por qué la de color es la más importante: obliga a no depender del color.
+% - Detalle de implementación: las transformaciones geométricas deben aplicarse
+%   igual a imagen y máscara (el template las aplicaba por separado).
+%
+% Opcional: comentar que el desbalance de frames entre vídeos es otro problema
+% (se arreglaría con WeightedRandomSampler, no con augmentation).
+
+\section{Methodology}
+To implement these two algorithms, we modified the given template. First, the simple convolution was coded, followed by HourGlass architecture, and finally U-Net. In this section, we describe the methodology followed for each architecture. 
+
+\subsection{Basic block and Batch Normalization}
+\label{sec:batchnorm}
+% - El Block es común a los tres modelos (encoder, bottleneck y decoder).
+% - Versión original: conv -> ReLU -> conv.
+% - Versión final: conv -> BN -> ReLU -> conv -> BN -> ReLU (como la U-Net original).
+% - Motivación: varios entrenamientos se quedaban "muertos" (loss plana ~0.65-0.68):
+%     * HourGlass (64,4) y (128,4): nunca aprendieron.
+%     * U-Net (64,4) antiguo: explotó en la época 2 (train loss 186) y se quedó plano.
+%     * U-Net (64,4) con augmentation: plano desde la época 0 (0.676).
+%   -> la red predice lo mismo para todos los píxeles; ReLUs muertas, gradiente 0.
+% - Cómo funciona BN (breve):
+%     * Por canal, normaliza con media y varianza del batch -> media 0, var 1.
+%     * Reescala con gamma y beta aprendidos.
+%     * En eval usa medias móviles (model.train() / model.eval()).
+% - Por qué ayuda: activaciones centradas -> las ReLU no mueren todas a la vez,
+%   gradientes más estables, aguanta mejor lr = 1e-3.
+% - La última conv 1x1 (last_conv) no lleva BN ni ReLU: devuelve logits para BCEWithLogitsLoss.
+% - BN tampoco en las ConvTranspose2d (ya viene un Block justo después).
+% - Batch size 16 -> suficiente para que las estadísticas del batch sean razonables.
+
+\subsection{Simple Convolution}
+This is the simplest architecture; the other ones are built from it. 
+First, the encoder and decoder channels are defined. The first encoder channel corresponds to an RGB image (3); the following ones are powers of 2. Then, we prepare the pooling and the upconvolution blocks.
+
+The following table describes the parameters used to build this architecture. 
+
+\begin{table}[htbp]
+    \centering
+    \caption{Model Architecture Hyperparameters and Layer Configurations}
+    \label{tab:model_architecture}
+    \begin{tabular}{l|l}
+        \toprule
+        \textbf{Parameter} & \textbf{Value} \\
+        \midrule
+        Encoder Channels & $(3, 16, 32, 64)$ \\
+        Number of Encoder Blocks & $3$ \\
+        Decoder Channels & $(64, 32, 16, 8)$ \\
+        Number of Decoder Blocks & $3$ \\
+        Pooling Operation & MaxPool2d (kernel size $= 2$, stride $= 2$) \\
+        Upsampling Operation & ConvTranspose2d (kernel size $= 2$, stride $= 2$) \\
+        Output Convolution & Conv2d (in $= 8$, out $= 1$, kernel size $= 1$) \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+
+\begin{lstlisting}[language=Python, caption={Forward pass implementation of the Simple Convolution}, label={lst:forward_pass}]
+def forward(self, x):
+    # loop through the encoder blocks
+    for block in self.enc_blocks:
+        x = block(x)
+        # pooling: halve the spatial resolution
+        x = self.pooling(x)
+
+    # decoder: loop through the number of channels
+    for i in range(len(self.channels) - 1):
+        # upconvolution: change channels and double the spatial resolution
+        x = self.upconv[i](x)
+        # decoder block (no concatenation, so no extra channels)
+        x = self.dec_blocks[i](x)
+
+    # return the final decoder output
+    x = self.last_conv(x)     
+    return x
+\end{lstlisting}
+
+The following diagram illustrates the steps the forward function takes for the architecture. 
+
+\begin{tikzpicture}[
+    node distance=0.8cm and 1.1cm,
+    font=\sffamily\footnotesize,
+    >=Stealth,
+    % Block styles
+    io/.style={draw=black!80, fill=gray!15, rounded corners=2pt, minimum width=1.6cm, minimum height=0.8cm, align=center, thick},
+    enc/.style={draw=blue!70!black, fill=blue!10, rounded corners=2pt, minimum width=2.2cm, minimum height=0.8cm, align=center, thick},
+    pool/.style={draw=cyan!70!black, fill=cyan!10, rounded corners=2pt, minimum width=2.2cm, minimum height=0.65cm, align=center},
+    up/.style={draw=orange!80!black, fill=orange!10, rounded corners=2pt, minimum width=2.2cm, minimum height=0.65cm, align=center},
+    dec/.style={draw=teal!70!black, fill=teal!10, rounded corners=2pt, minimum width=2.2cm, minimum height=0.8cm, align=center, thick},
+    outconv/.style={draw=purple!70!black, fill=purple!10, rounded corners=2pt, minimum width=2.2cm, minimum height=0.8cm, align=center, thick},
+    arrow/.style={->, thick, draw=black!80},
+    dim/.style={font=\scriptsize\ttfamily, text=black!75, align=center}
+]
+
+% ================= ENCODER (Left Column) =================
+\node[io] (input) {\textbf{Input Image}\\$3 \times H \times W$};
+
+\node[enc, below=0.7cm of input] (enc1) {\textbf{Encoder Block 1}\\$3 \rightarrow 16$};
+\node[pool, below=0.5cm of enc1] (pool1) {MaxPool2d ($2\times2$)};
+
+\node[enc, below=0.6cm of pool1] (enc2) {\textbf{Encoder Block 2}\\$16 \rightarrow 32$};
+\node[pool, below=0.5cm of enc2] (pool2) {MaxPool2d ($2\times2$)};
+
+\node[enc, below=0.6cm of pool2] (enc3) {\textbf{Encoder Block 3}\\$32 \rightarrow 64$};
+\node[pool, below=0.5cm of enc3] (pool3) {MaxPool2d ($2\times2$)};
+
+% ================= BOTTLENECK =================
+\node[io, right=1.8cm of pool3] (bottleneck) {\textbf{Latent Bottleneck}\\$64 \times \frac{H}{8} \times \frac{W}{8}$};
+
+% ================= DECODER (Right Column - Bottom to Top) =================
+\node[up, right=1.8cm of bottleneck] (up1) {ConvTranspose2d\\$64 \rightarrow 32$};
+\node[dec, above=0.5cm of up1] (dec1) {\textbf{Decoder Block 1}\\$32 \rightarrow 32$};
+
+\node[up, above=0.6cm of dec1] (up2) {ConvTranspose2d\\$32 \rightarrow 16$};
+\node[dec, above=0.5cm of up2] (dec2) {\textbf{Decoder Block 2}\\$16 \rightarrow 16$};
+
+\node[up, above=0.6cm of dec2] (up3) {ConvTranspose2d\\$16 \rightarrow 8$};
+\node[dec, above=0.5cm of up3] (dec3) {\textbf{Decoder Block 3}\\$8 \rightarrow 8$};
+
+% ================= OUTPUT =================
+\node[outconv, above=0.7cm of dec3] (last) {\textbf{Final Conv ($1\times1$)}\\$8 \rightarrow 1$};
+\node[io, above=0.7cm of last] (output) {\textbf{Output Map}\\$1 \times H \times W$};
+
+% ================= ARROWS & SPATIAL ANNOTATIONS =================
+% Encoder path
+\draw[arrow] (input) -- (enc1);
+\draw[arrow] (enc1) -- (pool1);
+\draw[arrow] (pool1) -- node[right, dim] {$16 \times \frac{H}{2} \times \frac{W}{2}$} (enc2);
+\draw[arrow] (enc2) -- (pool2);
+\draw[arrow] (pool2) -- node[right, dim] {$32 \times \frac{H}{4} \times \frac{W}{4}$} (enc3);
+\draw[arrow] (enc3) -- (pool3);
+
+% Bottleneck transition
+\draw[arrow] (pool3) -- (bottleneck);
+\draw[arrow] (bottleneck) -- (up1);
+
+% Decoder path
+\draw[arrow] (up1) -- node[right, dim] {$32 \times \frac{H}{4} \times \frac{W}{4}$} (dec1);
+\draw[arrow] (dec1) -- (up2);
+\draw[arrow] (up2) -- node[right, dim] {$16 \times \frac{H}{2} \times \frac{W}{2}$} (dec2);
+\draw[arrow] (dec2) -- (up3);
+\draw[arrow] (up3) -- node[right, dim] {$8 \times H \times W$} (dec3);
+
+% Output path
+\draw[arrow] (dec3) -- (last);
+\draw[arrow] (last) -- (output);
+
+% ================= SECTION LABELS =================
+\node[above=0.3cm of input, font=\sffamily\bfseries\small, text=blue!70!black] {ENCODER PATH};
+\node[above=0.3cm of output, font=\sffamily\bfseries\small, text=teal!70!black] {DECODER PATH};
+
+\end{tikzpicture}
+
+
+\subsection{HourGlass}
+
+
+\begin{tikzpicture}[
+    node distance=0.8cm and 1.1cm,
+    font=\sffamily\footnotesize,
+    >=Stealth,
+    % Block styles
+    io/.style={draw=black!80, fill=gray!15, rounded corners=2pt, minimum width=1.8cm, minimum height=0.8cm, align=center, thick},
+    enc/.style={draw=blue!70!black, fill=blue!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.8cm, align=center, thick},
+    pool/.style={draw=cyan!70!black, fill=cyan!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.65cm, align=center},
+    up/.style={draw=orange!80!black, fill=orange!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.65cm, align=center},
+    dec/.style={draw=teal!70!black, fill=teal!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.8cm, align=center, thick},
+    outconv/.style={draw=purple!70!black, fill=purple!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.8cm, align=center, thick},
+    arrow/.style={->, thick, draw=black!80},
+    dim/.style={font=\scriptsize\ttfamily, text=black!75, align=center}
+]
+
+% ================= ENCODER (Left Column) =================
+\node[io] (input) {\textbf{Input Tensor}\\$C_{in} \times H \times W$};
+
+\node[enc, below=0.65cm of input] (enc1) {\textbf{Encoder Block 1}\\$C_{in} \rightarrow C_1$};
+\node[pool, below=0.45cm of enc1] (pool1) {\texttt{self.pool} ($2\times2$)};
+
+\node[enc, below=0.65cm of pool1] (enc2) {\textbf{Encoder Block 2}\\$C_1 \rightarrow C_2$};
+\node[pool, below=0.45cm of enc2] (pool2) {\texttt{self.pool} ($2\times2$)};
+
+\node[enc, below=0.65cm of pool2] (enc3) {\textbf{Encoder Block 3}\\$C_2 \rightarrow C_3$};
+\node[pool, below=0.45cm of enc3] (pool3) {\texttt{self.pool} ($2\times2$)};
+
+% ================= DECODER (Right Column - Bottom to Top) =================
+% Level 3 (Bottom)
+\node[up, right=2.6cm of pool3] (up1) {\texttt{upconv[0]}\\$C_3 \rightarrow C_2$};
+\node[dec] (dec1) at ($(enc3 -| up1)$) {\textbf{Decoder Block 1}\\$C_2 \rightarrow C_2$};
+
+% Level 2 (Middle)
+\node[up] (up2) at ($(pool2 -| up1)$) {\texttt{upconv[1]}\\$C_2 \rightarrow C_1$};
+\node[dec] (dec2) at ($(enc2 -| up1)$) {\textbf{Decoder Block 2}\\$C_1 \rightarrow C_1$};
+
+% Level 1 (Top)
+\node[up] (up3) at ($(pool1 -| up1)$) {\texttt{upconv[2]}\\$C_1 \rightarrow C_{out}$};
+\node[dec] (dec3) at ($(enc1 -| up1)$) {\textbf{Decoder Block 3}\\$C_{out} \rightarrow C_{out}$};
+
+% ================= OUTPUT =================
+\node[outconv, above=0.65cm of dec3] (last) {\textbf{Final Conv} (\texttt{last\_conv})\\$C_{out} \rightarrow 1$};
+\node[io, above=0.65cm of last] (output) {\textbf{Output Tensor}\\$1 \times H \times W$};
+
+% ================= VERTICAL & TRANSITION FLOW ARROWS =================
+% Encoder
+\draw[arrow] (input) -- (enc1);
+\draw[arrow] (enc1) -- (pool1);
+\draw[arrow] (pool1) -- node[left, dim] {$C_1 \times \frac{H}{2} \times \frac{W}{2}$} (enc2);
+\draw[arrow] (enc2) -- (pool2);
+\draw[arrow] (pool2) -- node[left, dim] {$C_2 \times \frac{H}{4} \times \frac{W}{4}$} (enc3);
+\draw[arrow] (enc3) -- (pool3);
+
+% Direct Encoder-to-Decoder transition
+\draw[arrow] (pool3) -- node[above, dim] {Latent Rep.} node[below, dim] {$C_3 \times \frac{H}{8} \times \frac{W}{8}$} (up1);
+
+% Decoder
+\draw[arrow] (up1) -- (dec1);
+\draw[arrow] (dec1) -- node[right, dim] {$C_2 \times \frac{H}{4} \times \frac{W}{4}$} (up2);
+
+\draw[arrow] (up2) -- (dec2);
+\draw[arrow] (dec2) -- node[right, dim] {$C_1 \times \frac{H}{2} \times \frac{W}{2}$} (up3);
+
+\draw[arrow] (up3) -- (dec3);
+
+% Output
+\draw[arrow] (dec3) -- (last);
+\draw[arrow] (last) -- (output);
+
+% ================= SECTION LABELS =================
+\node[above=0.25cm of input, font=\sffamily\bfseries\small, text=blue!70!black] {ENCODER (Downsampling)};
+\node[above=0.25cm of output, font=\sffamily\bfseries\small, text=teal!70!black] {DECODER (Upsampling)};
+
+\end{tikzpicture}
+
+\subsection{U-Net}
+U-Net architecture is similar to the previous ones. The main difference here is that it has \textit{skip connections}. 
+
+Skip connections concatenate the feature maps from the encoder to the corresponding layer on the decoder feature map path. This methodology is useful for recovering fine spatial details. 
+
+\begin{table}[htbp]
+    \centering
+    \caption{Dynamic U-Net Architecture Hyperparameters and Layer Configurations}
+    \label{tab:unet_architecture}
+    \begin{tabular}{ll}
+        \toprule
+        \textbf{Parameter} & \textbf{Value} \\
+        \midrule
+        Base Feature Count & $F = \texttt{num\_features}$ \\
+        Encoder Depth & $D = \texttt{depth\_enc}$ \\
+        Encoder Channels & $(3, F, 2F, \dots, F \cdot 2^{D-1})$ \\
+        Pooling Operation & \texttt{MaxPool2d} (kernel size $= 2$, stride $= 2$) \\
+        Bottleneck Block & \texttt{Block} (in $= F \cdot 2^{D-1}$, out $= F \cdot 2^{D-1}$) \\
+        Decoder Channels & $(F \cdot 2^{D-1}, \dots, 2F, F, F/2)$ \\
+        Upsampling Operation & \texttt{ConvTranspose2d} (kernel size $= 2$, stride $= 2$) \\
+        Skip Connection Fusion & Channel-wise concatenation (\texttt{dim=1}) \\
+        Decoder Block Input Channels & $\text{dec\_channels}[i+1] + \text{enc\_channels}[D - i]$ \\
+        Output Convolution & \texttt{Conv2d} (in $= F/2$, out $= 1$, kernel size $= 1$) \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\begin{tikzpicture}[
+    node distance=0.8cm and 1.1cm,
+    font=\sffamily\footnotesize,
+    >=Stealth,
+    % Block styles
+    io/.style={draw=black!80, fill=gray!15, rounded corners=2pt, minimum width=1.8cm, minimum height=0.8cm, align=center, thick},
+    enc/.style={draw=blue!70!black, fill=blue!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.8cm, align=center, thick},
+    pool/.style={draw=cyan!70!black, fill=cyan!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.65cm, align=center},
+    bot/.style={draw=red!70!black, fill=red!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.85cm, align=center, thick},
+    up/.style={draw=orange!80!black, fill=orange!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.65cm, align=center},
+    cat/.style={draw=violet!80!black, fill=violet!12, rounded corners=2pt, minimum width=2.4cm, minimum height=0.65cm, align=center, thick},
+    dec/.style={draw=teal!70!black, fill=teal!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.8cm, align=center, thick},
+    outconv/.style={draw=purple!70!black, fill=purple!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.8cm, align=center, thick},
+    arrow/.style={->, thick, draw=black!80},
+    skip/.style={->, thick, dashed, draw=violet!80!black},
+    dim/.style={font=\scriptsize\ttfamily, text=black!75, align=center}
+]
+
+% ================= ENCODER (Left Column) =================
+\node[io] (input) {\textbf{Input Image}\\$C_{in} \times H \times W$};
+
+\node[enc, below=0.65cm of input] (enc1) {\textbf{Encoder Block 1}\\$C_{in} \rightarrow C_1$};
+\node[pool, below=0.45cm of enc1] (pool1) {MaxPool2d ($2\times2$)};
+
+\node[enc, below=0.65cm of pool1] (enc2) {\textbf{Encoder Block 2}\\$C_1 \rightarrow C_2$};
+\node[pool, below=0.45cm of enc2] (pool2) {MaxPool2d ($2\times2$)};
+
+\node[enc, below=0.65cm of pool2] (enc3) {\textbf{Encoder Block 3}\\$C_2 \rightarrow C_3$};
+\node[pool, below=0.45cm of enc3] (pool3) {MaxPool2d ($2\times2$)};
+
+% ================= BOTTLENECK =================
+\node[bot, below right=0.5cm and 1.4cm of pool3] (bottleneck) {\textbf{Bottleneck Block}\\$C_3 \rightarrow C_b$ ($ \frac{H}{8} \times \frac{W}{8} $)};
+
+% ================= DECODER (Right Column - Bottom to Top) =================
+% Level 3 (Bottom)
+\node[up] (up1) at ($(pool3 -| bottleneck) + (3.8cm, 0)$) {ConvTranspose2d\\$C_b \rightarrow C_3$};
+\node[cat] (cat1) at ($(enc3 -| up1)$) {\textbf{Concat} (\texttt{dim=1})\\$C_3 + C_3 = 2C_3$};
+\node[dec, above=0.45cm of cat1] (dec1) {\textbf{Decoder Block 1}\\$2C_3 \rightarrow C_3$};
+
+% Level 2 (Middle)
+\node[up] (up2) at ($(pool2 -| up1)$) {ConvTranspose2d\\$C_3 \rightarrow C_2$};
+\node[cat] (cat2) at ($(enc2 -| up1)$) {\textbf{Concat} (\texttt{dim=1})\\$C_2 + C_2 = 2C_2$};
+\node[dec, above=0.45cm of cat2] (dec2) {\textbf{Decoder Block 2}\\$2C_2 \rightarrow C_2$};
+
+% Level 1 (Top)
+\node[up] (up3) at ($(pool1 -| up1)$) {ConvTranspose2d\\$C_2 \rightarrow C_1$};
+\node[cat] (cat3) at ($(enc1 -| up1)$) {\textbf{Concat} (\texttt{dim=1})\\$C_1 + C_1 = 2C_1$};
+\node[dec, above=0.45cm of cat3] (dec3) {\textbf{Decoder Block 3}\\$2C_1 \rightarrow C_1$};
+
+% ================= OUTPUT =================
+\node[outconv, above=0.65cm of dec3] (last) {\textbf{Final Conv ($1\times1$)}\\$C_1 \rightarrow 1$};
+\node[io, above=0.65cm of last] (output) {\textbf{Output Mask}\\$1 \times H \times W$};
+
+% ================= VERTICAL FLOW ARROWS =================
+% Encoder
+\draw[arrow] (input) -- (enc1);
+\draw[arrow] (enc1) -- (pool1);
+\draw[arrow] (pool1) -- node[left, dim] {$C_1 \times \frac{H}{2} \times \frac{W}{2}$} (enc2);
+\draw[arrow] (enc2) -- (pool2);
+\draw[arrow] (pool2) -- node[left, dim] {$C_2 \times \frac{H}{4} \times \frac{W}{4}$} (enc3);
+\draw[arrow] (enc3) -- (pool3);
+
+% Bottleneck transitions
+\draw[arrow] (pool3) |- (bottleneck);
+\draw[arrow] (bottleneck) -| (up1);
+
+% Decoder
+\draw[arrow] (up1) -- (cat1);
+\draw[arrow] (cat1) -- (dec1);
+\draw[arrow] (dec1) -- node[right, dim] {$C_3 \times \frac{H}{4} \times \frac{W}{4}$} (up2);
+
+\draw[arrow] (up2) -- (cat2);
+\draw[arrow] (cat2) -- (dec2);
+\draw[arrow] (dec2) -- node[right, dim] {$C_2 \times \frac{H}{2} \times \frac{W}{2}$} (up3);
+
+\draw[arrow] (up3) -- (cat3);
+\draw[arrow] (cat3) -- (dec3);
+
+% Output
+\draw[arrow] (dec3) -- (last);
+\draw[arrow] (last) -- (output);
+
+% ================= SKIP CONNECTIONS =================
+\draw[skip] (enc1.east) -- node[above, font=\scriptsize\sffamily, text=violet!80!black] {Skip connection (\texttt{skip\_connections[2]})} (cat3.west);
+\draw[skip] (enc2.east) -- node[above, font=\scriptsize\sffamily, text=violet!80!black] {Skip connection (\texttt{skip\_connections[1]})} (cat2.west);
+\draw[skip] (enc3.east) -- node[above, font=\scriptsize\sffamily, text=violet!80!black] {Skip connection (\texttt{skip\_connections[0]})} (cat1.west);
+
+% ================= SECTION LABELS =================
+\node[above=0.25cm of input, font=\sffamily\bfseries\small, text=blue!70!black] {ENCODER (Downsampling)};
+\node[above=0.25cm of output, font=\sffamily\bfseries\small, text=teal!70!black] {DECODER (Upsampling)};
+
+\end{tikzpicture}
+
+\subsection{Training setup and evaluation}
+\label{sec:setup}
+% Entrenamiento:
+% - Pérdida: BCEWithLogitsLoss (sigmoide + binary cross-entropy, salida = logits).
+% - Optimizador: Adam, lr inicial = 1e-3 (INIT_LR), 30 épocas (NUM_EPOCHS), batch size 16.
+% - Scheduler ReduceLROnPlateau sobre la val loss (Sección~\ref{sec:scheduler}).
+% - OJO: los experimentos de ablación (data leakage, BN, data augmentation) se hicieron
+%   con el setup anterior: 20 épocas y lr fijo. Solo la comparación principal
+%   (HourGlass vs U-Net, run_exp.py) usa 30 épocas + scheduler. No mezclar números.
+% - Imágenes 128x128; data augmentation solo en train (Sección~\ref{sec:augmentation}).
+% - Selección del modelo: se guarda el de menor val loss (best_model.pth);
+%   la test loss solo se registra, nunca se usa para decidir.
+% - Semillas: cada configuración se entrena con seeds 1, 2, 3 (--seed): misma
+%   partición de datos, distinta inicialización de pesos y orden de batches.
+%   Se reporta media +- desviación.
+% - Hardware: clúster GPU de la Ensimag (srun, 1 GPU shard, 8 CPUs).
+%
+% Configuraciones (run_exp.py), pares HourGlass / U-Net con mismos (features, depth):
+% - (32, 3), (64, 4), (128, 5).
+%
+% Evaluación (predict.py, sobre TODO el test):
+% - Predicción binarizada con umbral 0.5 (THRESHOLD); máscara GT también binarizada.
+% - IoU = |P ∩ G| / |P ∪ G|, Dice = 2|P ∩ G| / (|P| + |G|), por imagen y luego la media.
+%   (si P y G están vacías -> 1)
+% \begin{equation}
+%     \mathrm{IoU} = \frac{|P \cap G|}{|P \cup G|}, \qquad
+%     \mathrm{Dice} = \frac{2|P \cap G|}{|P| + |G|}
+% \end{equation}
+% - También desglose por vídeo (test_metrics.txt) porque el test tiene solo 5 vídeos.
+% - Visualización: 10 imágenes de test fijas (np.random.seed(42)) -> mismas imágenes para todos los modelos.
+
+\subsubsection{Learning rate scheduler}
+\label{sec:scheduler}
+% Motivación (resultados con lr fijo 1e-3, 20 épocas):
+% - Val/test loss muy ruidosas de una época a otra (±0.03-0.05).
+% - Pico en la época 17 de U-Net (64,4) aug seed 42: test loss 1.40.
+% - Con augmentation la mejor época era la última (19) -> faltaban épocas.
+% Qué se hace:
+% - torch.optim.lr_scheduler.ReduceLROnPlateau(mode='min', factor=0.5, patience=3),
+%   paso después de cada época con la val loss (nunca con la test loss).
+% - Si la val loss no mejora durante 3 épocas, el lr se divide por 2.
+% - NUM_EPOCHS: 20 -> 30. El lr de cada época se guarda en training_history (columna lr).
+% Qué esperar / comentar:
+% - Al principio lr alto -> progreso rápido; al final lr bajo -> pasos pequeños,
+%   curvas más suaves y menos picos.
+% - Mirar en la columna lr cuándo baja y si coincide con mejoras de val.
+
+\section{Results and Discussion}
+\subsection{Simple Convolution}
+\subsection{HourGlass}
+\subsection{U-Net}
+% (Estas tres subsecciones por modelo pueden quedar redundantes con
+%  "HourGlass vs U-Net": decidir si se fusionan o se eliminan.
+%  SimpleConv ya no está en run_exp.py.)
+
+\subsection{HourGlass vs U-Net}
+\label{sec:main_results}
+% Tabla principal (de logs/summary.txt): IoU y Dice, media +- std sobre 3 seeds.
+% \begin{table}[h]
+%     \centering
+%     \begin{tabular}{lcccc}
+%         \toprule
+%         Model & (features, depth) & \# params & IoU & Dice \\
+%         \midrule
+%         HourGlass & (32, 3)  & 0.7M  & ... $\pm$ ... & ... $\pm$ ... \\
+%         U-Net     & (32, 3)  & 0.8M  & ... $\pm$ ... & ... $\pm$ ... \\
+%         HourGlass & (64, 4)  & 11.7M & ... $\pm$ ... & ... $\pm$ ... \\
+%         U-Net     & (64, 4)  & 13.2M & ... $\pm$ ... & ... $\pm$ ... \\
+%         HourGlass & (128, 5) & 187M  & ... $\pm$ ... & ... $\pm$ ... \\
+%         U-Net     & (128, 5) & 212M  & ... $\pm$ ... & ... $\pm$ ... \\
+%         \bottomrule
+%     \end{tabular}
+%     \caption{Test IoU and Dice (mean $\pm$ std over 3 seeds), with BN and data augmentation.}
+%     \label{tab:main_results}
+% \end{table}
+% (nº de parámetros estimados; mejor sacarlos con sum(p.numel() for p in model.parameters()))
+%
+% Discusión:
+% - ¿U-Net supera a HourGlass en todas las configuraciones? ¿Por cuánto?
+% - Papel de las skip connections: recuperan detalle espacial perdido en el pooling
+%   -> bordes más precisos.
+% - ¿Más grande = mejor? (128,5) tiene ~200M parámetros para ~5200 imágenes -> ¿sobreajuste?
+% - Variabilidad entre seeds: ¿es pequeña frente a la diferencia entre modelos?
+%   (responde a "¿tuvimos suerte con la inicialización?")
+% - Opcional: tiempo de entrenamiento por época de cada configuración.
+% - Opcional: curvas de convergencia de una seed de cada modelo.
+
+\subsection{Effect of the latent size}
+% - Tamaño del latente (latent_size_*.txt): (32,3) -> 128x16x16, (64,4) -> 512x8x8,
+%   (128,5) -> 2048x4x4.
+% - Más profundidad = menos resolución espacial en el latente pero más canales
+%   y mayor campo receptivo.
+% - HourGlass: TODA la información pasa por el latente -> un latente 4x4 pierde
+%   mucho detalle espacial -> ¿bordes más borrosos?
+% - U-Net: las skip connections hacen que el latente sea menos crítico.
+% - Comparar cómo cambia la diferencia HourGlass vs U-Net al bajar la resolución del latente.
+
+\subsection{Qualitative results and failure cases}
+% - Figura con predict_plot de HourGlass y U-Net sobre las MISMAS imágenes de test
+%   (seed fija en predict.py), p.ej. una buena y una mala.
+% \begin{figure}[h]
+%     \centering
+%     \includegraphics[width=0.45\linewidth]{output_HourGlass_64_4_aug_seed1/predict_plot_XXXXX_XXXX.png}
+%     \includegraphics[width=0.45\linewidth]{output_UNet_64_4_aug_seed1/predict_plot_XXXXX_XXXX.png}
+%     \caption{...}
+%     \label{fig:qualitative}
+% \end{figure}
+% - Desglose por vídeo (test_metrics.txt): tabla IoU por vídeo.
+%   U-Net (64,4) BN sin aug, seed 42: 00029 -> 0.56; resto 0.81-0.96.
+% - Caso de fallo: vídeo 00029 (puerta corredera): los marcos verticales de la puerta
+%   se confunden con extremidades. Con augmentation mejora pero no desaparece.
+% - Con solo 5 vídeos en test, un vídeo difícil pesa mucho en la media global.
+% - Caso 00157 (predict_plot_00157_0150): con augmentation marca el borde diagonal del
+%   tejado como persona; sin augmentation la silueta es casi perfecta.
+%   Hipótesis: rotaciones/recortes -> el modelo acepta bordes inclinados como persona.
+
+\subsection{Effect of data leakage}
+\label{sec:leakage_results}
+% Remitir a la Sección~\ref{sec:leakage} para la explicación del problema.
+% Tabla con la test loss (BCE) de ambos splits. Valores del split antiguo
+% sacados de ablations/1_frameSplit_noBN/*/training_history_*.csv:
+% \begin{table}[h]
+%     \centering
+%     \begin{tabular}{lcccc}
+%         \toprule
+%         & \multicolumn{2}{c}{Frame-level split} & \multicolumn{2}{c}{Video-level split} \\
+%         \cmidrule(lr){2-3} \cmidrule(lr){4-5}
+%         Model (features, depth) & Best test & Final test & Best test & Final test \\
+%         \midrule
+%         U-Net (32, 3)      & 0.0525 & 0.0565 & ... & ... \\
+%         U-Net (64, 4)      & 0.4146 & 0.6678 & ... & ... \\
+%         U-Net (128, 5)     & 0.4736 & 0.4806 & ... & ... \\
+%         HourGlass (64, 4)  & 0.6525 & 0.6555 & ... & ... \\
+%         HourGlass (128, 4) & 0.6524 & 0.6525 & ... & ... \\
+%         \bottomrule
+%     \end{tabular}
+%     \caption{Test loss (BCE) with the frame-level and video-level splits.}
+%     \label{tab:leakage_results}
+% \end{table}
+
+% Ideas para la discusión:
+% - ¿Cuánto sube la test loss con el split por vídeo? = cuánto inflaba la fuga.
+% - ¿Se mantiene el ranking entre modelos? Si sí, la comparación relativa sigue valiendo.
+% - Curvas de convergencia: con fuga train/test casi pegadas; sin fuga, más separación.
+% - Ojo: solo U-Net (32,3) aprendió de verdad; el resto se queda en ~0.65 y
+%   U-Net (64,4) diverge en la época 2 (train loss 186) -> tema de entrenamiento
+%   (¿lr?), no de la fuga. Limita la comparación.
+
+\subsection{Effect of Batch Normalization}
+% - Comparar sin BN vs con BN: ablations/2_ y 3_ (sin BN) vs ablations/4_, 5_, 6_ (con BN).
+% - ¿Cuántos entrenamientos se quedan "muertos" en cada caso?
+% - Curvas de convergencia: con BN la loss debería bajar desde la época 0.
+% Datos que ya tenemos (U-Net (64,4), 20 épocas, lr 1e-3):
+% - Sin BN, sin aug: aprende pero test ~0.69 (último 10 ép.), val y test no correlan (-0.09).
+% - Sin BN, con aug: muerto desde la época 0 (train 0.676 plano).
+% - Con BN, sin aug (seed 42): IoU 0.782, Dice 0.867; train empieza en 0.25.
+% - Con BN, con aug (seed 42): IoU 0.781, Dice 0.871; train empieza en 0.36.
+% - Sin BN, 5 de 7 entrenamientos se quedaron muertos; con BN, 0 de los hechos hasta ahora.
+% \begin{table}[h]
+%     \centering
+%     \begin{tabular}{lcc}
+%         \toprule
+%         Model (features, depth) & Without BN & With BN \\
+%         \midrule
+%         U-Net (64, 4)      & ... & ... \\
+%         HourGlass (64, 4)  & ... & ... \\
+%         ... \\
+%         \bottomrule
+%     \end{tabular}
+%     \caption{Test loss with and without Batch Normalization.}
+%     \label{tab:bn_results}
+% \end{table}
+
+\subsection{Effect of data augmentation}
+% - Mismo modelo con BN, AUGMENT = False vs True (ablations/4_ vs ablations/5_).
+% - Mismo split (mismos vídeos de val y test) -> comparación justa.
+% - Mirar: gap train vs val/test (debería reducirse), época del mejor modelo
+%   (con augmentation suele tardar más -> ¿hacen falta más épocas?).
+% - Comparar predict_plot de las mismas imágenes (fijar np.random.seed en predict.py).
+% - ¿Pasa de segmentar por color a segmentar la silueta?
+%
+% SETUP DE ESTA COMPARACIÓN (decirlo explícitamente en el texto):
+% - U-Net (64,4) con BN, seed 42 en ambos casos, 20 épocas, lr fijo 1e-3 (sin scheduler).
+%   Es el setup ANTERIOR al de la comparación principal (30 épocas + scheduler).
+% - Misma seed -> mismos pesos iniciales y mismo orden de batches; solo cambia la augmentation.
+% - Carpetas: ablations/4_UNet64-4_BN_noAug_seed42 vs ablations/5_UNet64-4_BN_aug_seed42.
+%
+% \begin{table}[h]
+%     \centering
+%     \begin{tabular}{lcccccc}
+%         \toprule
+%         & Best epoch & Train & Val & Test & IoU & Dice \\
+%         \midrule
+%         Without augmentation & 11 & 0.049 & 0.151 & 0.228 & 0.782 & 0.867 \\
+%         With augmentation    & 19 & 0.068 & 0.138 & 0.231 & 0.781 & 0.871 \\
+%         \bottomrule
+%     \end{tabular}
+%     \caption{Effect of data augmentation (U-Net (64,4), BN, seed 42, 20 epochs).
+%     Losses (BCE) at the best epoch selected by validation.}
+%     \label{tab:aug_results}
+% \end{table}
+%
+% IoU por vídeo (sin aug -> con aug):
+%   00029 (507 fr.) 0.56 -> 0.66 (+0.10)   <- vídeo difícil (puerta corredera), mejora
+%   00079 (323 fr.) 0.94 -> 0.95
+%   00089 ( 52 fr.) 0.96 -> 0.97
+%   00157 (350 fr.) 0.90 -> 0.76 (-0.14)   <- empeora: marca el borde del tejado como persona
+%                                             (predict_plot_00157_0150)
+%   00233 (402 fr.) 0.81 -> 0.79
+% Std del IoU entre imágenes: 0.169 -> 0.128 (más homogéneo).
+%
+% CONCLUSIONES A ESCRIBIR:
+% - IoU medio igual (0.782 vs 0.781): la augmentation REDISTRIBUYE el error entre vídeos,
+%   no lo reduce en media. Mejora el vídeo más difícil, empeora otro, reduce la varianza.
+% - Mejor época = 19 = la última -> con aug el modelo aún no había convergido;
+%   20 épocas probablemente insuficientes (motivo para pasar a 30, ver Sección~\ref{sec:scheduler}).
+% - Pico de inestabilidad en la época 17: test loss 1.40, val 0.37, train sin cambios;
+%   se recupera en la época 18. Probable mal paso del optimizador con lr fijo 1e-3
+%   (desajusta las running stats de BN) -> motivo para el scheduler.
+% - Variabilidad entre seeds del MISMO orden que el efecto de la augmentation:
+%   dos runs con aug y seeds distintas: test loss en best epoch 0.175 (sin seed) vs 0.231 (seed 42).
+%   -> con una sola seed no se puede concluir; ver resultados con 3 seeds.
+% - Antes (sin BN) la augmentation parecía clave porque el modelo segmentaba por color;
+%   con BN el modelo sin augmentation ya segmenta bien la mayoría de vídeos.
+
+\section{Conclusions}
+
+% Referencias. Citar en el texto con \cite{ronneberger2015unet}, \cite{ioffe2015batchnorm}.
+\begin{thebibliography}{9}
+\bibitem{ronneberger2015unet}
+O.~Ronneberger, P.~Fischer, and T.~Brox.
+\newblock U-Net: Convolutional Networks for Biomedical Image Segmentation.
+\newblock In \emph{MICCAI}, 2015.
+
+\bibitem{ioffe2015batchnorm}
+S.~Ioffe and C.~Szegedy.
+\newblock Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift.
+\newblock In \emph{ICML}, 2015.
+
+% Opcional: Newell et al., "Stacked Hourglass Networks for Human Pose Estimation", ECCV 2016
+% (origen de la arquitectura HourGlass), y la fuente del dataset si el profesor la da.
+\end{thebibliography}
+
+\end{document}

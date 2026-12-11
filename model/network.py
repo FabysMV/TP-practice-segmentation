@@ -7,21 +7,30 @@ from torch.nn import MaxPool2d
 from torch.nn import Module
 from torch.nn import ModuleList
 from torch.nn import ReLU
+from torch.nn import BatchNorm2d
 import torch
 
         
 class Block(Module):
     def __init__(self, in_channels, out_channels):
         super().__init__()
-        # store the convolution and RELU layers
+        # store the convolution, batch normalization and RELU layers
         self.conv1 = Conv2d(in_channels, out_channels, 3, padding=1)
-        self.relu = ReLU()
+        self.bn1 = BatchNorm2d(out_channels)
         self.conv2 = Conv2d(out_channels, out_channels, 3, padding=1)
+        self.bn2 = BatchNorm2d(out_channels)
+        self.relu = ReLU()
 
     def forward(self, x):
-        # apply CONV => RELU => CONV block to the inputs and return it
-        # This is the basic block of the network
-        return self.conv2(self.relu(self.conv1(x)))
+        # apply CONV => BN => RELU => CONV => BN => RELU and return it
+        # This is the basic block of the network (encoder, bottleneck and decoder).
+        # BatchNorm keeps the activations of each channel normalized, which
+        # stabilizes training and prevents all the ReLUs from "dying".
+        # The final 1x1 conv of each model (last_conv) has no BN/ReLU, so the
+        # network still outputs unbounded logits for BCEWithLogitsLoss.
+        x = self.relu(self.bn1(self.conv1(x)))
+        x = self.relu(self.bn2(self.conv2(x)))
+        return x
 
 class SimpleConv(Module):
     def __init__(self, enc_channels=(3, 16, 32, 64),
@@ -54,6 +63,9 @@ class SimpleConv(Module):
             x = block(x)
             # pooling: halve the spatial resolution
             x = self.pooling(x)
+
+        # latent space size, saved by train.py (same as in UNet / HourGlass)
+        self.latent_size = tuple(x.shape[1:])   # (C, H, W)
 
         # decoder: loop through the number of channels
         for i in range(len(self.channels) - 1):
