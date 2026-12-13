@@ -1,0 +1,15 @@
+[INFO] loading up test image paths...
+[INFO] load up model...
+[INFO] computing IoU and Dice on the whole test set...
+/user/3/.base/galvezrp/home/Desktop/TP-practice-segmentation/predict.py:65: UserWarning: FigureCanvasAgg is non-interactive, and thus cannot be shown
+  fig.show()
+Test set: 1634 images, 5 videos
+Mean IoU : 0.7600 (std 0.1976)
+Mean Dice: 0.8482 (std 0.1373)
+
+Per video (video, #frames, mean IoU, mean Dice):
+00029	507	0.5080	0.6714
+00079	323	0.9504	0.9743
+00089	52	0.9691	0.9842
+00157	350	0.9001	0.9463
+00233	402	0.7757	0.8671

@@ -1,0 +1,50 @@
+[INFO] seed: 3
+[INFO] saving testing and validation image paths...
+[INFO] data augmentation: ON
+[INFO] found 5204 examples (23 videos) in the training set...
+[INFO] found 1195 examples (5 videos) in the validation set...
+[INFO] found 1634 examples (5 videos) in the test set...
+[INFO] model UNet (32, 3): 820,929 parameters (0.82M)
+[INFO] training the network...
+[INFO] epoch 5: val loss did not improve for 3 epochs -> lr reduced to 5.00e-04
+[INFO] epoch 15: val loss did not improve for 3 epochs -> lr reduced to 2.50e-04
+
+  0%|          | 0/30 [00:00<?, ?it/s]
+  3%|▎         | 1/30 [00:14<07:12, 14.91s/it]
+  7%|▋         | 2/30 [00:29<06:50, 14.65s/it]
+ 10%|█         | 3/30 [00:43<06:31, 14.51s/it]
+ 13%|█▎        | 4/30 [00:58<06:15, 14.46s/it]
+ 17%|█▋        | 5/30 [01:12<06:00, 14.43s/it]
+ 20%|██        | 6/30 [01:26<05:45, 14.41s/it]
+ 23%|██▎       | 7/30 [01:41<05:35, 14.60s/it]
+ 27%|██▋       | 8/30 [01:56<05:21, 14.61s/it]
+ 30%|███       | 9/30 [02:11<05:08, 14.67s/it]
+ 33%|███▎      | 10/30 [02:26<04:54, 14.74s/it]
+ 37%|███▋      | 11/30 [02:40<04:39, 14.71s/it]
+ 40%|████      | 12/30 [02:55<04:25, 14.73s/it]
+ 43%|████▎     | 13/30 [03:10<04:10, 14.76s/it]
+ 47%|████▋     | 14/30 [03:25<03:55, 14.72s/it]
+ 50%|█████     | 15/30 [03:39<03:41, 14.74s/it]
+ 53%|█████▎    | 16/30 [03:54<03:27, 14.85s/it]
+ 57%|█████▋    | 17/30 [04:09<03:12, 14.77s/it]
+ 60%|██████    | 18/30 [04:24<02:56, 14.75s/it]
+ 63[INFO] epoch 19: val loss did not improve for 3 epochs -> lr reduced to 1.25e-04
+[INFO] epoch 23: val loss did not improve for 3 epochs -> lr reduced to 6.25e-05
+[INFO] epoch 27: val loss did not improve for 3 epochs -> lr reduced to 3.13e-05
+%|██████▎   | 19/30 [04:38<02:41, 14.65s/it]
+ 67%|██████▋   | 20/30 [04:52<02:25, 14.55s/it]
+ 70%|███████   | 21/30 [05:07<02:10, 14.52s/it]
+ 73%|███████▎  | 22/30 [05:21<01:55, 14.47s/it]
+ 77%|███████▋  | 23/30 [05:36<01:41, 14.46s/it]
+ 80%|████████  | 24/30 [05:50<01:26, 14.44s/it]
+ 83%|████████▎ | 25/30 [06:05<01:12, 14.43s/it]
+ 87%|████████▋ | 26/30 [06:19<00:57, 14.42s/it]
+ 90%|█████████ | 27/30 [06:33<00:43, 14.41s/it]
+ 93%|█████████▎| 28/30 [06:48<00:28, 14.41s/it]
+ 97%|█████████▋| 29/30 [07:02<00:14, 14.40s/it]
+100%|██████████| 30/30 [07:16<00:00, 14.37s/it]
+100%|██████████| 30/30 [07:16<00:00, 14.56s/it]
+QStandardPaths: error creating runtime directory '/run/user/137856' (Permission denied)
+QStandardPaths: runtime directory '/tmp/runtime-' is not owned by UID 137856, but a directory permissions 0700 owned by UID 116804 GID 10502
+[INFO] total time taken to train the model: 436.86s
+[INFO] best epoch: 11 | val loss: 0.1327 | test loss at that epoch: 0.2530

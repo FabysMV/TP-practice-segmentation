@@ -1,0 +1,15 @@
+[INFO] loading up test image paths...
+[INFO] load up model...
+[INFO] computing IoU and Dice on the whole test set...
+QStandardPaths: error creating runtime directory '/run/user/137856' (Permission denied)
+QStandardPaths: runtime directory '/tmp/runtime-' is not owned by UID 137856, but a directory permissions 0700 owned by UID 116804 GID 10502
+Test set: 1634 images, 5 videos
+Mean IoU : 0.6881 (std 0.1993)
+Mean Dice: 0.7978 (std 0.1481)
+
+Per video (video, #frames, mean IoU, mean Dice):
+00029	507	0.4299	0.5996
+00079	323	0.9361	0.9668
+00089	52	0.9516	0.9748
+00157	350	0.7466	0.8527
+00233	402	0.7293	0.8414

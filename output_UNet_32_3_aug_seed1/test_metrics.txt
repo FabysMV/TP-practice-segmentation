@@ -1,0 +1,10 @@
+Test set: 1634 images, 5 videos
+Mean IoU : 0.7179 (std 0.1627)
+Mean Dice: 0.8252 (std 0.1122)
+
+Per video (video, #frames, mean IoU, mean Dice):
+00029	507	0.5441	0.7019
+00079	323	0.9352	0.9662
+00089	52	0.9724	0.9859
+00157	350	0.7553	0.8573
+00233	402	0.6970	0.8187

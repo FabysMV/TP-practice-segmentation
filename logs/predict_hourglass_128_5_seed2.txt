@@ -1,0 +1,14 @@
+[INFO] loading up test image paths...
+[INFO] load up model...
+[INFO] computing IoU and Dice on the whole test set...
+QStandardPaths: error creating runtime directory '/run/user/137856' (Permission denied)
+Test set: 1634 images, 5 videos
+Mean IoU : 0.8045 (std 0.1441)
+Mean Dice: 0.8840 (std 0.0959)
+
+Per video (video, #frames, mean IoU, mean Dice):
+00029	507	0.6114	0.7562
+00079	323	0.9303	0.9634
+00089	52	0.9540	0.9764
+00157	350	0.8981	0.9456
+00233	402	0.8460	0.9158
