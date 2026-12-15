@@ -7,6 +7,7 @@
 \usepackage{caption}
 \usepackage{amsmath}
 \usepackage{float}
+\usepackage{array}
 
 % CODE SETTIGNS %
 % Define a clean, formal code styling
@@ -228,6 +229,41 @@ From the 28 training videos, 15\% were randomly selected again with GroupShuffle
 
 \subsection{Data augmentation}
 \label{sec:augmentation}
+We applied data augmentation to the training set to increase the variety of images and masks, which helps 
+the model generalize better to unseen data. The augmentations were applied on-the-fly during training, meaning that each epoch could see different transformations of the same image.
+We decided to do this since we noticed that the predicted masks were poor in the test. 
+By analyzing the obtained masks, we noticed
+that the model tended to segment by color or texture instead of the person's shape; this was a consecuence of having few variaty of images from the video. 
+
+The table \ref{tab:augmentation} lists the types of geometric transofrmation and photometric transformations applied to the training set, along with their parameters and purpose.
+\begin{table}[H]
+    \centering
+    \small
+    \setlength{\tabcolsep}{4pt}
+    \begin{tabular}{>{\raggedright\arraybackslash}p{2.6cm}
+                    >{\raggedright\arraybackslash}p{3.4cm}
+                    >{\raggedright\arraybackslash}p{1.8cm}
+                    >{\raggedright\arraybackslash}p{3.2cm}}
+        \toprule
+        \textbf{Transformation} & \textbf{Parameters} & \textbf{Applied to} & \textbf{Purpose} \\
+        \midrule
+        \multicolumn{4}{l}{\textit{Geometric}} \\
+            \midrule
+        Horizontal flip & probability 0.5 & image and mask & invariance to the direction the person faces \\
+        Random resized crop & 70--100\% of the area, aspect ratio $3/4$ to $4/3$, resized back to $128\times128$ & image and mask & changes in position and scale \\
+        Random rotation & uniform in $[-10^\circ, 10^\circ]$, empty corners filled with 0 & image and mask & slight camera or body tilt \\
+        \midrule
+        \multicolumn{4}{l}{\textit{Photometric}} \\
+            \midrule
+        Colour jitter & brightness, contrast and saturation $\pm 0.4$, hue $\pm 0.05$ & image only & changes in lighting and clothing colour \\
+        Random grayscale & probability 0.1 & image only & less reliance on colour \\
+        \bottomrule
+    \end{tabular}
+    \caption{Data augmentation applied to the training set. Validation and test
+    images are not augmented.}
+    \label{tab:augmentation}
+\end{table}
+
 % Motivación:
 % - Sin augmentation, las máscaras predichas eran malas en test: el modelo segmentaba
 %   por color/textura (p.ej. 00029_0085 sale casi invertida) y no por la forma de la persona.
@@ -351,6 +387,9 @@ def forward(self, x):
 
 The following diagram illustrates the steps the forward function takes for the architecture. 
 
+\begin{figure}[H]
+    \centering
+    \resizebox{0.8\textwidth}{!}{%
 \begin{tikzpicture}[
     node distance=0.8cm and 1.1cm,
     font=\sffamily\footnotesize,
@@ -423,14 +462,51 @@ The following diagram illustrates the steps the forward function takes for the a
 \node[above=0.3cm of input, font=\sffamily\bfseries\small, text=blue!70!black] {ENCODER PATH};
 \node[above=0.3cm of output, font=\sffamily\bfseries\small, text=teal!70!black] {DECODER PATH};
 
-\end{tikzpicture}
+\end{tikzpicture}%
+}
+\caption{Diagram of the Simple Convolution architecture, showing the encoder and decoder paths, along with the latent bottleneck.}
+\label{fig:simpleconv-dia}
+\end{figure}
 
 
 \subsection{HourGlass}
 
-HourGlass network is an encoder-decoder architecture with a bottlenek:
-the encoder reduces the resolution with MaxPool and increases the number
-of channels, while the decoder undoes this process with ConvTranspose2d.
+HourGlass network is an encoder-decoder architecture with a bottleneck:
+the encoder reduces the resolution with \texttt{MaxPool2d} and increases the number
+of channels, while the decoder undoes this process with \texttt{ConvTranspose2d}.
+
+The key difference with U-Net is that HourGlass has no skip connections:
+all the information goes through the latent space.
+
+As in U-Net, it receives two parameters: the number of base features $F$ and the number of encoder blocks $D$,
+from which all the channel sizes are computed (Table~\ref{tab:hourglass_architecture}).
+Figure~\ref{fig:hourglass-dia} shows the resulting architecture for $D = 3$.
+
+\begin{table}[H]
+    \centering
+    \small
+    \begin{tabular}{ll}
+        \toprule
+        \textbf{Parameter} & \textbf{Value} \\
+        \midrule
+        Base Feature Count & $F = \texttt{num\_features}$ \\
+        Encoder Depth & $D = \texttt{depth\_enc}$ \\
+        Encoder Channels & $(3, F, 2F, \dots, F \cdot 2^{D-1})$ \\
+        Pooling Operation & \texttt{MaxPool2d} (kernel size $= 2$, stride $= 2$) \\
+        Latent Representation & $F \cdot 2^{D-1} \times \frac{H}{2^D} \times \frac{W}{2^D}$ \\
+        Decoder Channels & $(F \cdot 2^{D-1}, \dots, 2F, F, F/2)$ \\
+        Upsampling Operation & \texttt{ConvTranspose2d} (kernel size $= 2$, stride $= 2$) \\
+        Decoder Block Input Channels & $\text{dec\_channels}[i+1]$ \\
+        Output Convolution & \texttt{Conv2d} (in $= F/2$, out $= 1$, kernel size $= 1$) \\
+        \bottomrule
+    \end{tabular}
+    \caption{Dynamic HourGlass Architecture Hyperparameters and Layer Configurations.
+             Unlike U-Net, there is no bottleneck block: the output of the last
+             pooling is directly the latent representation.}
+    \label{tab:hourglass_architecture}
+\end{table}
+
+In the following diagram, we illustrate the HourGlass architecture with $F=64$ and $D=4$.
 \begin{figure}[H]
     \centering
     \resizebox{0.8\textwidth}{!}{%
@@ -520,6 +596,54 @@ of channels, while the decoder undoes this process with ConvTranspose2d.
 \label{fig:hourglass-dia}
 \end{figure}
 
+
+\begin{lstlisting}[language=Python, caption={Forward pass implementation of the HourGlass network}, label={lst:f_hourglass}]
+def forward(self, x):
+    # encoder: each block is followed by a 2x2 max pooling
+    for block in self.enc_blocks:
+        x = block(x)
+        x = self.pool(x)
+
+    # x is now the latent representation (no bottleneck block)
+    self.latent_size = tuple(x.shape[1:])   # (C, H, W)
+
+    # decoder: upconvolution + block, without skip connections
+    for i in range(len(self.channels) - 1):
+        x = self.upconv[i](x)
+        x = self.dec_blocks[i](x)
+
+    # last 1x1 convolution to get one channel (logits)
+    x = self.last_conv(x)
+    return x
+\end{lstlisting}
+
+Listings~\ref{lst:f_hourglass} and~\ref{lst:f_unet} show the forward pass of the HourGlass and U-Net architectures, respectively. 
+The main difference is that in U-Net the decoder blocks receive the corresponding encoder feature maps through skip connections, 
+while in HourGlass all the information goes through the latent representation.
+
+\begin{table}[H]
+    \centering
+    \small
+    \begin{tabular}{cccc}
+        \toprule
+        $(F, D)$ & Predicted ($C \times H \times W$) & Measured & Number of values \\
+        \midrule
+        $(32, 3)$  & $128 \times 16 \times 16$ & \texttt{(128, 16, 16)} & 32\,768 \\
+        $(64, 4)$  & $512 \times 8 \times 8$   & \texttt{(512, 8, 8)}   & 32\,768 \\
+        $(128, 5)$ & $2048 \times 4 \times 4$  & \texttt{(2048, 4, 4)}  & 32\,768 \\
+        \bottomrule
+    \end{tabular}
+    \caption{Size of the HourGlass latent representation for $128 \times 128$ input
+             images. Predicted: $F \cdot 2^{D-1} \times \frac{128}{2^D} \times \frac{128}{2^D}$.
+             Measured: printed in \texttt{latent\_size\_HourGlass.txt} after each training
+             (identical for the three seeds).}
+    \label{tab:hourglass_latent}
+\end{table}
+
+We stored the latent space size in \texttt{latent\_size\_HourGlass.txt} to verify that
+it matches the expected size computed from the input size, the number of base features and the number of encoder blocks ($F \cdot 2^{D-1} \times \frac{H}{2^D} \times \frac{W}{2^D}$).
+In Table~\ref{tab:hourglass_latent} we can see that the number of values in the latent representation is constant (32\,768) for all three configurations, 
+since in all of our configurations, when we increase the depth of the encoder, we also double the number of base features.
 \subsection{U-Net}
 U-Net architecture is similar to the previous ones. The main difference here is that it has \textit{skip connections}. 
 This connections concatenate the feature maps from the encoder to the corresponding layer on the decoder feature map path. This methodology is useful for recovering fine spatial details. 
@@ -528,6 +652,7 @@ are computed from the parameters of the function. Originally, the encoder channe
 
 \begin{table}[H]
     \centering
+    \small
     \begin{tabular}{ll}
         \toprule
         \textbf{Parameter} & \textbf{Value} \\
@@ -547,35 +672,6 @@ are computed from the parameters of the function. Originally, the encoder channe
         \caption{Dynamic U-Net Architecture Hyperparameters and Layer Configurations}
     \label{tab:unet_architecture}
 \end{table}
-
-Figure \ref{fig:unet-dia} illustrates the procedure followed by the UNet network 
-The following block of code shows the implementation of the forward pass for this network. 
-Here we can observe the skip connection mechanism, where features from the encoder are concatenated with the upsampled features in the decoder. Also, it is important to note that, to get one channel at the end, a single last convolution is implemented.
-
-
-\begin{lstlisting}[language=Python, caption={Forward pass implementation of the UNet network}, label={lst:f_unet}]
-        def forward(self, x):
-            skip_connections = []  # these will be concatenated
-            for block in self.enc_blocks:
-                x = block(x)
-                skip_connections.append(x)
-                x = self.pooling(x)
-            x = self.bottleneck(x)
-            self.latent_size = tuple(x.shape[1:])   # (C, H, W)
-            # now, from bottom to up: we concatenate the upsampled with the encoder results
-            skip_connections.reverse()
-            for i in range(len(self.channels) - 1):
-                # pass the inputs through the upsampler blocks
-                # upconvolutions
-                x = self.upconv[i](x) # Upconvolution
-                # Apply the skip connections:  concat
-                x = torch.cat((x, skip_connections[i]), dim=1)
-                x = self.dec_blocks[i](x) 
-            # Last conv to get 1 channel
-            x = self.last_conv(x)
-            return x
-\end{lstlisting}
-
 
 \begin{figure}[H]
     \centering
@@ -679,6 +775,36 @@ Here we can observe the skip connection mechanism, where features from the encod
 \label{fig:unet-dia}
 \end{figure}
 
+Figure \ref{fig:unet-dia} illustrates the procedure followed by the UNet network 
+The following block of code shows the implementation of the forward pass for this network. 
+Here we can observe the skip connection mechanism, where features from the encoder are concatenated with the upsampled features in the decoder. Also, it is important to note that, to get one channel at the end, a single last convolution is implemented.
+
+
+\begin{lstlisting}[language=Python, caption={Forward pass implementation of the UNet network}, label={lst:f_unet}]
+        def forward(self, x):
+            skip_connections = []  # these will be concatenated
+            for block in self.enc_blocks:
+                x = block(x)
+                skip_connections.append(x)
+                x = self.pooling(x)
+            x = self.bottleneck(x)
+            self.latent_size = tuple(x.shape[1:])   # (C, H, W)
+            # now, from bottom to up: we concatenate the upsampled with the encoder results
+            skip_connections.reverse()
+            for i in range(len(self.channels) - 1):
+                # pass the inputs through the upsampler blocks
+                # upconvolutions
+                x = self.upconv[i](x) # Upconvolution
+                # Apply the skip connections:  concat
+                x = torch.cat((x, skip_connections[i]), dim=1)
+                x = self.dec_blocks[i](x) 
+            # Last conv to get 1 channel
+            x = self.last_conv(x)
+            return x
+\end{lstlisting}
+
+
+
 \subsection{Training setup and evaluation}
 \label{sec:setup}
 % Entrenamiento:
@@ -734,6 +860,50 @@ of HourGlass and U-Net network. Also, the latent size of each one was stored in 
 
 \subsection{Simple Convolution}
 \subsection{HourGlass}
+\label{sec:hourglass_results}
+
+The 3 configurations of HourGlass where trained with 3 seeds each. 
+Figure~\ref{fig:hourglassplot} shows the training, validation and test losses, and Table~\ref{tab:hourglass_results} the test metrics.
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\textwidth]{results_plots/loss_curves_HourGlass.png}
+    \caption{HourGlass training, validation and test losses for three
+    configurations. Lines show the mean over 3 seeds and bands $\pm 1$ standard
+    deviation.}
+    \label{fig:hourglassplot}
+\end{figure}
+
+In all cases, the training loss decreases steadily, while the validation and test are more noisy.
+
+\begin{itemize}
+    \item \textbf{(32, 3)}: the validation loss stops improving early
+          and rises again at the end of the training, which indicates mild overfitting. 
+          The learning rate was reduced between 3 and 5 times, so the training converged.
+    \item \textbf{(64, 4)}: the validation loss keeps decreasing almost until the end, 
+          and the validation and test losses stay close to each
+          other. This is the configuration with the lowest test loss.
+    \item \textbf{(128, 5)}: the curves are smoother, but the loss decreases more slowly
+          at the beginning. The best epochs are from epoch 26 to epoch 29 and the learning rate was reduced
+          only once, so the model had not fully converged after 30 epochs. Its final
+          training loss is also slightly higher than that of (64, 4)
+          (0.065--0.068 vs.\ 0.059--0.061).
+\end{itemize}
+
+\begin{table}[H]
+    \centering
+    \small
+    \begin{tabular}{ccccc}
+        \toprule
+        (features, depth) & Bottleneck & Parameters & IoU & Dice \\
+        \midrule
+        $(32,3)$  & $128\times16\times16$ & 0.43\,M  & $0.719\pm0.022$ & $0.824\pm0.018$ \\
+        $(64,4)$  & $512\times8\times8$   & 6.96\,M  & $0.827\pm0.025$ & $0.901\pm0.016$ \\
+        $(128,5)$ & $2048\times4\times4$  & 111.7\,M & $0.787\pm0.013$ & $0.872\pm0.008$ \\
+        \bottomrule
+    \end{tabular}
+    \caption{HourGlass test results (mean $\pm$ standard deviation over 3 seeds).}
+    \label{tab:hourglass_results}
+\end{table}
 \subsection{U-Net}
 % (Estas tres subsecciones por modelo pueden quedar redundantes con
 %  "HourGlass vs U-Net": decidir si se fusionan o se eliminan.
@@ -765,6 +935,7 @@ only 23 videos, has too little variety to benefit from a larger model. Therefore
 
 \begin{table}[H]
     \centering
+    \small
     \begin{tabular}{ccccc}
         \toprule
         (features, depth) & Bottleneck & Parameters & IoU & Dice \\
