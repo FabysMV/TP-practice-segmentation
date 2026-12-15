@@ -264,27 +264,6 @@ The table \ref{tab:augmentation} lists the types of geometric transofrmation and
     \label{tab:augmentation}
 \end{table}
 
-% Motivación:
-% - Sin augmentation, las máscaras predichas eran malas en test: el modelo segmentaba
-%   por color/textura (p.ej. 00029_0085 sale casi invertida) y no por la forma de la persona.
-% - Pocos vídeos (~23 personas en train) -> poca variedad de ropa, fondos, iluminación.
-%
-% Qué se hace (model/dataset.py, activado con AUGMENT en config.py):
-% - Solo en el conjunto de train; val y test sin tocar.
-% - Al vuelo: transformación aleatoria distinta en cada época.
-% - Geométricas (mismos parámetros en imagen y máscara):
-%     * Volteo horizontal (p = 0.5).
-%     * Random resized crop: escala 0.7-1.0, reescalado a 128x128.
-%     * Rotación aleatoria en [-10, 10] grados.
-% - Fotométricas (solo imagen):
-%     * ColorJitter: brillo/contraste/saturación 0.4, tono 0.05.
-%     * Escala de grises con p = 0.1.
-% - Por qué la de color es la más importante: obliga a no depender del color.
-% - Detalle de implementación: las transformaciones geométricas deben aplicarse
-%   igual a imagen y máscara (el template las aplicaba por separado).
-%
-% Opcional: comentar que el desbalance de frames entre vídeos es otro problema
-% (se arreglaría con WeightedRandomSampler, no con augmentation).
 
 \section{Methodology}
 To implement these two algorithms, we modified the given template. First, the simple convolution was coded, followed by HourGlass architecture, and finally U-Net. In this section, we describe the methodology followed for each architecture. 
@@ -807,6 +786,27 @@ Here we can observe the skip connection mechanism, where features from the encod
 
 \subsection{Training setup and evaluation}
 \label{sec:setup}
+The hardware used for training was the Ensimag GPU cluster (srun, 1 GPU shard, 8 CPUs).
+To train this model, we used the following setup:
+\begin{table}[H]
+    \centering
+    \begin{tabular}{ll}
+        \toprule
+        \textbf{Setting} & \textbf{Value} \\
+        \midrule
+        Loss & Binary cross-entropy (\texttt{BCEWithLogitsLoss}) \\
+        Optimizer & Adam, initial learning rate $10^{-3}$ \\
+        Scheduler & \texttt{ReduceLROnPlateau} (factor 0.5, patience 3) \\
+        Batch size  & 16 \\
+         Epochs &   30 \\
+        Model selection & lowest validation loss \\
+        Input & RGB, $128\times128$, values in $[0,1]$ \\
+        Seeds & 1, 2, 3 \\
+        \bottomrule
+    \end{tabular}
+    \caption{Training setup, identical for HourGlass and U-Net.}
+    \label{tab:training_setup}
+\end{table}
 % Entrenamiento:
 % - Pérdida: BCEWithLogitsLoss (sigmoide + binary cross-entropy, salida = logits).
 % - Optimizador: Adam, lr inicial = 1e-3 (INIT_LR), 30 épocas (NUM_EPOCHS), batch size 16.
@@ -814,31 +814,45 @@ Here we can observe the skip connection mechanism, where features from the encod
 % - OJO: los experimentos de ablación (data leakage, BN, data augmentation) se hicieron
 %   con el setup anterior: 20 épocas y lr fijo. Solo la comparación principal
 %   (HourGlass vs U-Net, run_exp.py) usa 30 épocas + scheduler. No mezclar números.
-% - Imágenes 128x128; data augmentation solo en train (Sección~\ref{sec:augmentation}).
-% - Selección del modelo: se guarda el de menor val loss (best_model.pth);
-%   la test loss solo se registra, nunca se usa para decidir.
-% - Semillas: cada configuración se entrena con seeds 1, 2, 3 (--seed): misma
-%   partición de datos, distinta inicialización de pesos y orden de batches.
-%   Se reporta media +- desviación.
-% - Hardware: clúster GPU de la Ensimag (srun, 1 GPU shard, 8 CPUs).
-%
+
+To select the best model, we saved the one with the lowest validation loss; the test loss
+is never used for model selection. 
+
+Also, each configuration was trained with three different seeds (1, 2, 3). They have 
+the same data partition but different weight initialization and batch order. The mean and standard deviation of the results are reported in the
+following sections. The different configurations of features and depth are: (32, 3), (64, 4), (128, 5). These are the same for
+both HourGlass and U-Net. The latent space size of each network and configuration is stored in a text file; it has
+$F \cdot 2^{D-1}$ channels and a spatial resolution of $\frac{128}{2^D} \times \frac{128}{2^D}$,
+where $F$ is the base number of features and $D$ is the encoder depth (see Table~\ref{tab:hourglass_latent}).
+
+Note that this setup applies to the main comparison between HourGlass and U-Net. The ablation
+studies on data leakage, Batch Normalization and data augmentation (Sections~\ref{sec:leakage_results},
+\ref{sec:bn_results} and~\ref{sec:aug_results}) were run earlier, with 20 epochs and a constant learning rate.
 % Configuraciones (run_exp.py), pares HourGlass / U-Net con mismos (features, depth):
 % - (32, 3), (64, 4), (128, 5).
-%
-% Evaluación (predict.py, sobre TODO el test):
-% - Predicción binarizada con umbral 0.5 (THRESHOLD); máscara GT también binarizada.
-% - IoU = |P ∩ G| / |P ∪ G|, Dice = 2|P ∩ G| / (|P| + |G|), por imagen y luego la media.
-%   (si P y G están vacías -> 1)
-% \begin{equation}
-%     \mathrm{IoU} = \frac{|P \cap G|}{|P \cup G|}, \qquad
-%     \mathrm{Dice} = \frac{2|P \cap G|}{|P| + |G|}
-% \end{equation}
+
+
+We evaluate the models on the whole test set with two overlap metrics: the
+Intersection over Union (IoU) and the Dice coefficient. For each test image, the
+network output is passed through a sigmoid and thresholded at 0.5 to obtain the
+predicted set of person pixels $P$. The ground-truth mask is binarized with the
+same threshold to obtain $G$, since resizing leaves intermediate grey values at
+the edges of the masks. The metrics are then
+\begin{equation}
+    \mathrm{IoU} = \frac{|P \cap G|}{|P \cup G|}, \qquad
+    \mathrm{Dice} = \frac{2\,|P \cap G|}{|P| + |G|},
+\end{equation}
+where $|\cdot|$ is the number of pixels. Both range from 0 (no overlap) to 1
+(perfect segmentation). They are computed per image and then averaged. Because
+the test set contains only five videos, we also report the mean per video.
 % - También desglose por vídeo (test_metrics.txt) porque el test tiene solo 5 vídeos.
 % - Visualización: 10 imágenes de test fijas (np.random.seed(42)) -> mismas imágenes para todos los modelos.
 
+
 \subsubsection{Learning rate scheduler}
 \label{sec:scheduler}
-% Motivación (resultados con lr fijo 1e-3, 20 épocas):
+We used a learning rate scheduler to improve the convergence of the models. The scheduler used is \texttt{ReduceLROnPlateau} from \texttt{torch.optim.lr\_scheduler} (\texttt{mode='min'}, \texttt{factor=0.5}, \texttt{patience=3}),
+which reduces the learning rate by a factor of 0.5 if the validation loss does not improve for 3 consecutive epochs. This allows an adaptive training process.
 % - Val/test loss muy ruidosas de una época a otra (±0.03-0.05).
 % - Pico en la época 17 de U-Net (64,4) aug seed 42: test loss 1.40.
 % - Con augmentation la mejor época era la última (19) -> faltaban épocas.
@@ -848,6 +862,9 @@ Here we can observe the skip connection mechanism, where features from the encod
 % - Si la val loss no mejora durante 3 épocas, el lr se divide por 2.
 % - NUM_EPOCHS: 20 -> 30. El lr de cada época se guarda en training_history (columna lr).
 % Qué esperar / comentar:
+
+At first, the learning rate value is high so the model can progress rapidly. As the training progresses, the
+value will decrease, allowing the model to take smaller steps.
 % - Al principio lr alto -> progreso rápido; al final lr bajo -> pasos pequeños,
 %   curvas más suaves y menos picos.
 % - Mirar en la columna lr cuándo baja y si coincide con mejoras de val.
@@ -862,7 +879,7 @@ of HourGlass and U-Net network. Also, the latent size of each one was stored in 
 \subsection{HourGlass}
 \label{sec:hourglass_results}
 
-The 3 configurations of HourGlass where trained with 3 seeds each. 
+The 3 configurations of HourGlass were trained with 3 seeds each. 
 Figure~\ref{fig:hourglassplot} shows the training, validation and test losses, and Table~\ref{tab:hourglass_results} the test metrics.
 \begin{figure}[H]
     \centering
@@ -873,7 +890,7 @@ Figure~\ref{fig:hourglassplot} shows the training, validation and test losses, a
     \label{fig:hourglassplot}
 \end{figure}
 
-In all cases, the training loss decreases steadily, while the validation and test are more noisy.
+In all cases, the training loss decreases steadily, while the validation and test losses are noisier.
 
 \begin{itemize}
     \item \textbf{(32, 3)}: the validation loss stops improving early
@@ -904,10 +921,32 @@ In all cases, the training loss decreases steadily, while the validation and tes
     \caption{HourGlass test results (mean $\pm$ standard deviation over 3 seeds).}
     \label{tab:hourglass_results}
 \end{table}
+
+\begin{itemize}
+    \item \textbf{IoU:} 0.719 $\rightarrow$ 0.827 $\rightarrow$ 0.787. The number of parameters
+            increases by a factor of about 16 at each step.
+    \item \textbf{From (32, 3) to (64, 4):} the IoU improves clearly: the improvement (0.108) is about four times
+    the standard deviation across seeds ($\approx 0.025$), so it is consistent across seeds. 
+    \item \textbf{From (64, 4) to (128, 5):} the IoU decreases: it matches (64, 4) in videos 00079, 00089 and 00157,
+            and is worse on the most challenging videos: 00029 (0.57--0.62 vs.\ 0.64--0.76)
+            and 00233 (0.73--0.85 vs.\ 0.81--0.85). The drop (0.04) is only about twice the
+            standard deviation, so with only 3 seeds it should be taken as a trend.
+    \item \textbf{Two possible explanations for the drop in performance from (64, 4) to (128, 5):}
+        \begin{itemize}
+            \item 30 epochs is not enough for the larger model to converge.
+            \item A latent representation of $2048\times4\times4$ without skip connections may lose detail of
+            corners and edges, which are important for challenging videos. See Section~\ref{sec:latent_size_effects}.
+        \end{itemize}
+   
+\end{itemize}
+
+In summary, the best HourGlass configuration is (64, 4), which has a good trade-off between number of parameters and performance.
+
 \subsection{U-Net}
 % (Estas tres subsecciones por modelo pueden quedar redundantes con
 %  "HourGlass vs U-Net": decidir si se fusionan o se eliminan.
 %  SimpleConv ya no está en run_exp.py.)
+\label{sec:unet_results}
 We trained U-Net with three combinations of base features and depth, each with
 three seeds. Figure~\ref{fig:unetplot} shows the training, validation and test
 losses, and Table~\ref{tab:unet_results} the test metrics.
@@ -990,7 +1029,50 @@ only 23 videos, has too little variety to benefit from a larger model. Therefore
 %   mucho detalle espacial -> ¿bordes más borrosos?
 % - U-Net: las skip connections hacen que el latente sea menos crítico.
 % - Comparar cómo cambia la diferencia HourGlass vs U-Net al bajar la resolución del latente.
+\label{sec:latent_size_effects}
+As seen in Table~\ref{tab:hourglass_latent}, the number of values in the latent representation is constant (32\,768); 
+what changes is its shape. More depth means more channels, less spatial resolution and a greater receptive field.
+With 5 encoder blocks, the latent representation is $4 \times 4$, so each position corresponds to a $32 \times 32$ pixel patch of the original image
+(after resizing to $128 \times 128$).
 
+\begin{table}[H]
+    \centering
+    \small
+    \begin{tabular}{lccc}
+        \toprule
+        & $(32,3)$ & $(64,4)$ & $(128,5)$ \\
+        \midrule
+        Latent representation    & $128\times16\times16$ & $512\times8\times8$ & $2048\times4\times4$ \\
+        HourGlass IoU            & $0.719$ & $\mathbf{0.827}$ & $0.787$ ($-0.040$) \\
+        U-Net IoU                & $0.743$ & $0.799$ & $0.789$ ($-0.010$) \\
+        Difference (U-Net $-$ HourGlass) & $+0.024$ & $-0.028$ & $+0.002$ \\
+        Converged in 30 epochs   & both & both & U-Net only$^{*}$ \\
+        \bottomrule
+    \end{tabular}
+    \caption{Effect of the latent representation on HourGlass and U-Net (mean test IoU
+             over 3 seeds; in brackets, change with respect to $(64,4)$).
+             $^{*}$For HourGlass $(128,5)$ the learning rate was reduced only once and
+             the best epochs were 26--29, while for U-Net $(128,5)$ it was reduced
+             3--5 times (best epochs 8, 17 and 26).}
+    \label{tab:latent_effect}
+\end{table}
+
+Table~\ref{tab:latent_effect} shows the impact of the latent representation on the test IoU for HourGlass and U-Net.
+
+From (32, 3) to (64, 4), both models improve their IoU, but from (64, 4) to (128, 5), 
+HourGlass drops by 0.04 while U-Net drops only by 0.01 (about two standard deviations for HourGlass and less than one
+for U-Net, so the latter is within the variability across seeds). This is consistent with the hypothesis of the bottleneck,
+where HourGlass needs to reconstruct the mask from a $4 \times 4$ representation, while U-Net can use the skip connections 
+to recover spatial details from higher resolutions.
+
+Still, HourGlass $(128,5)$ may not have converged after 30 epochs, so the drop in IoU may be partly due to insufficient training.
+To separate both effects, HourGlass $(128,5)$ should be trained for more epochs.
+
+U-Net $(128,5)$ converged in 30 epochs, but it did not improve over $(64,4)$, despite having 16 times more parameters. 
+This may be due to the limited variety of training data (23 videos), which may not be enough to benefit from a larger model. See Section~\ref{sec:unet_results}.
+
+To summarize, a deeper latent representation does not always contribute to better performance. As seen before, the sweet spot for both HourGlass and U-Net is $(64,4)$.
+Skip connections in U-Net help to recover spatial details lost in the bottleneck, which may make it less sensitive to the latent representation size.
 \subsection{Qualitative results and failure cases}
 % - Figura con predict_plot de HourGlass y U-Net sobre las MISMAS imágenes de test
 %   (seed fija en predict.py), p.ej. una buena y una mala.
@@ -1200,6 +1282,7 @@ since without BN the training process is not robust enough to handle the increas
 Since each configuration was trained once, these results should be taken as
 qualitative. The effect of data augmentation is discussed in the next section.
 \subsection{Effect of data augmentation}
+\label{sec:aug_results}
 % - Mismo modelo con BN, AUGMENT = False vs True (ablations/4_ vs ablations/5_).
 % - Mismo split (mismos vídeos de val y test) -> comparación justa.
 % - Mirar: gap train vs val/test (debería reducirse), época del mejor modelo
