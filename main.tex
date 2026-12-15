@@ -6,6 +6,7 @@
 \usepackage{xcolor}
 \usepackage{caption}
 \usepackage{amsmath}
+\usepackage{float}
 
 % CODE SETTIGNS %
 % Define a clean, formal code styling
@@ -53,22 +54,53 @@ In this practice, we implemented two architectures for image segmentation: HourG
 \label{sec:dataset}
 % Breve intro: de dónde vienen los datos (secuencias de baile de TikTok) y qué tarea es
 % (segmentación binaria persona / fondo).
-Before defining our architectures, first we need to describe the chosen dataset for the segmentation task. The dataset is derived from TikTok dance sequences, and the task is to perform binary segmentation, distinguishing the background from the main actor.
+Before defining our architectures, first we need to describe the chosen dataset for the segmentation task.
+ The dataset is derived from TikTok dance sequences, and the task is to perform binary segmentation, distinguishing the background from the main actor.
 \subsection{Description}
-% - Qué contiene: imágenes RGB + máscaras binarias de la persona.
-% - Número total de imágenes.
-% - Resolución original de las imágenes.
+The dataset consists of a set of RBG images with their corresponding ground-truth mask. The resolution of each image is 76x136 (width x height), meaning that
+they are tall and narrow, which corresponds to the format of TikTok videos.
+ The following table lists the main characteristics
+of the images and the videos. 
+\begin{table}[H]
+    \centering
+    \caption{Main characteristics of the dataset.}
+    \label{tab:dataset_stats}
+    \begin{tabular}{lr}
+        \toprule
+        \textbf{Characteristic} & \textbf{Value} \\
+        \midrule
+        \multicolumn{2}{l}{\textit{Files}} \\
+                \midrule
+
+        Images                  & 8033 \\
+        Masks                   & 8033 \\
+        File format             & PNG \\
+        \midrule
+
+        \multicolumn{2}{l}{\textit{Videos}} \\
+        \midrule
+        Number of videos            & 33 \\
+        Frames per video (minimum)  & 52 \\
+        Frames per video (median)   & 228 \\
+        Frames per video (mean)     & 243.4 \\
+        Frames per video (maximum)  & 690 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+From table \ref{tab:dataset_stats} we can notice that theres little variaty for the network training, since there are 8033 images from
+only 33 videos, this can lead to an overfit training. Also, the videos are unequal, because there is a 690-frame video; there is a huge difference
+between the maximum number of frames and the minimum one. 
+
 % - Características: un solo sujeto por imagen, fondos variados, poses, etc.
-The dataset contains RGB images and their corresponding ground-truth masks.
-//
-There are a total of 
-% Figura con algunos ejemplos imagen + máscara (opcional pero recomendable)
-% \begin{figure}[h]
-%     \centering
-%     \includegraphics[width=0.8\linewidth]{dataset_examples.png}
-%     \caption{Examples of images from the dataset and their ground-truth masks.}
-%     \label{fig:dataset_examples}
-% \end{figure}
+Each image has only one person on it, with a different pose and background, as it is illustrated in figure \ref{fig:dataset_examples}.
+
+\begin{figure}[H]
+     \centering
+    \includegraphics[width=0.8\linewidth]{dataset_stats/dataset_examples.png}
+    \caption{Examples of images from the dataset and their ground-truth masks.}
+    \label{fig:dataset_examples}
+\end{figure}
 
 \subsection{Preprocessing}
 % - Redimensionado a 128x128 (INPUT_IMAGE_HEIGHT/WIDTH en config.py).
@@ -80,10 +112,12 @@ There are a total of
 % - Split original del template: 85% train / 15% test, train_test_split frame a frame, random_state = 42.
 % - Problema de esta división -> data leakage (siguiente apartado).
 % - Split final usado: por vídeo. Resultados comparados en la Sección~\ref{sec:leakage_results}.
-% - Batch size = 16.
 % - Conjunto de validación: 15% de los vídeos restantes (VAL_SPLIT), también por vídeo.
-%   El mejor modelo (best_model.pth) se elige por la val loss, nunca por la test loss.
 %   Nº de imágenes/vídeos de train/val/test: sale en el log ([INFO] found ...).
+The dataset was originally split into 85\% for training and 15\% for testing,
+assigning frames randomly to each set with a random state of 42. This split does
+not guarantee that frames from the same video are not present in both sets,
+which can lead to data leakage, as discussed below.
 
 \subsubsection{Data leakage in the frame-level split}
 \label{sec:leakage}
@@ -98,6 +132,34 @@ There are a total of
 %     * Como test es solo el 15%, los frames intermedios están muy probablemente en train.
 % - Consecuencia: el test mide interpolación dentro de vídeos ya vistos, no
 %   generalización a vídeos nuevos -> métricas optimistas.
+Data leakage occurs when information from the test set is somehow present in the training set, leading to overly optimistic performance estimates. It is similar to a student who has studied with almost the exact same questions that will appear in the exam.
+
+Videos are sequences of frames, and consecutive frames are almost identical: the background, the person, their clothes and their pose barely change. Therefore, the original random split, performed with \texttt{train\_test\_split}, was very likely to assign frames from the same video to both the training and test sets.
+
+As shown in Table~\ref{tab:leakage_split}, the 1205 test images of the old split came from all 33 videos, and the median gap between consecutive test frames was only 5 frames, so the neighbouring frames of almost every test image were in the training set.
+\begin{table}[ht]
+    \centering
+    \small
+    \begin{tabular}{lcc}
+        \toprule
+        & Frame-level & Video-level \\
+        \midrule
+        Test images                    & 1205       & 1634    \\
+        Test videos                    & 33         & 5       \\
+        Test videos also in training   & 33 (100\%) & 0       \\
+        Test frames per video          & 6--97      & 52--507 \\
+        Median gap between test frames & 5          & --      \\
+        Gaps of $\leq 7$ frames        & 71\%       & --      \\
+        \bottomrule
+    \end{tabular}
+    \caption{Leakage indicators of the frame-level and video-level splits.
+             In the video-level split the test set contains complete videos,
+             so the gap between test frames does not apply.}
+    \label{tab:leakage_split}
+\end{table}
+
+As frames of the same video appear in both sets, the test set does not measure generalization to unseen videos, but rather interpolation within videos already seen during training. The impact on the metrics is quantified in Section~\ref{sec:leakage_results}.
+
 
 \subsubsection{Video-level split}
 % - GroupShuffleSplit (scikit-learn), grupo = ID del vídeo.
@@ -120,6 +182,49 @@ There are a total of
 %     \caption{Comparison of the two data splits.}
 %     \label{tab:splits}
 % \end{table}
+Therefore, the final split used in our experiments was performed at the video
+level, using scikit-learn's \texttt{GroupShuffleSplit} with the video ID as the
+group (see results in Section~\ref{sec:leakage_results}). All frames of a video are assigned to either the training or test set, never to both.
+However, the number of frames per video is not uniform, so 15\% of the videos
+does not correspond to 15\% of the frames. 
+As can be seen in Table~\ref{tab:split_distribution}, holding out 15\% of the
+videos for testing results in more than 20\% of the frames being in the test set.
+
+\begin{table}[h]
+    \centering
+    \begin{tabular}{lcccc}
+        \toprule
+        Split & Videos & \% videos & Frames & \% frames \\
+        \midrule
+        Train & 28 & 84.8\% & 6399 & 79.7\% \\
+        Test  & 5  & 15.2\% & 1634 & 20.3\% \\
+        \midrule
+        Total & 33 & 100\%  & 8033 & 100\% \\
+        \bottomrule
+    \end{tabular}
+    \caption{Distribution of videos and frames between the training and test sets
+             in the video-level split.}
+    \label{tab:split_distribution}
+\end{table}
+
+
+From the 28 training videos, 15\% were randomly selected again with GroupShuffleSplit to create a validation set. This allowed us to pick the best model based on the validation loss, avoiding overfitting, while keeping the test unseen until the final evaluation.
+\begin{table}[h]
+    \centering
+    \begin{tabular}{lcccc}
+        \toprule
+        Split & Videos & \% videos & Frames & \% frames \\
+        \midrule
+        Train      & 23 & 82.1\% & 5204 & 81.3\% \\
+        Validation & 5  & 17.9\% & 1195 & 18.7\% \\
+        \midrule
+        Total      & 28 & 100\%  & 6399 & 100\% \\
+        \bottomrule
+    \end{tabular}
+    \caption{Distribution of videos and frames between the training and validation
+             sets, obtained from the 28 training videos of the video-level split.}
+    \label{tab:val_distribution}
+\end{table}
 
 \subsection{Data augmentation}
 \label{sec:augmentation}
@@ -148,8 +253,7 @@ There are a total of
 \section{Methodology}
 To implement these two algorithms, we modified the given template. First, the simple convolution was coded, followed by HourGlass architecture, and finally U-Net. In this section, we describe the methodology followed for each architecture. 
 
-\subsection{Basic block and Batch Normalization}
-\label{sec:batchnorm}
+\subsection{Batch Normalization}
 % - El Block es común a los tres modelos (encoder, bottleneck y decoder).
 % - Versión original: conv -> ReLU -> conv.
 % - Versión final: conv -> BN -> ReLU -> conv -> BN -> ReLU (como la U-Net original).
@@ -167,6 +271,37 @@ To implement these two algorithms, we modified the given template. First, the si
 % - La última conv 1x1 (last_conv) no lleva BN ni ReLU: devuelve logits para BCEWithLogitsLoss.
 % - BN tampoco en las ConvTranspose2d (ya viene un Block justo después).
 % - Batch size 16 -> suficiente para que las estadísticas del batch sean razonables.
+
+\label{sec:batchnorm}
+All three architectures are built from the same basic block, which is used in
+the encoder, the bottleneck and the decoder. In the original template, this block
+consisted of two $3 \times 3$ convolutions with a ReLU activation. In our final
+version, each convolution is followed by a Batch Normalization layer and a
+ReLU, that is, \ \textit{conv $\rightarrow$ BN $\rightarrow$ ReLU $\rightarrow$ conv
+$\rightarrow$ BN $\rightarrow$ ReLU}, as in the original U-Net~\cite{ronneberger2015unet}.
+
+We added BN because several of our first trainings did not learn at all: the loss
+stayed flat, which means that the
+network predicted the same value for every pixel. This happened
+with HourGlass (64, 4) and with U-Net (64, 4) when data augmentation was enabled.
+A likely cause is that most ReLU units ended up inactive, so the gradients
+vanished and the weights stopped being updated.
+
+Batch Normalization~\cite{ioffe2015batchnorm} normalizes each channel using the
+mean $\mu_B$ and variance $\sigma_B^2$ computed over the current batch, and then
+rescales the result with two learned parameters $\gamma$ and $\beta$:
+\begin{equation}
+    \hat{x} = \frac{x - \mu_B}{\sqrt{\sigma_B^2 + \epsilon}}, \qquad
+    y = \gamma \hat{x} + \beta .
+\end{equation}
+Keeping the activations centred and with a similar scale prevents
+all the ReLUs from dying at the same time and makes the gradients more stable. The effect
+on our trainings is shown in Section~\ref{sec:bn_results}.
+
+Two layers do not use BN: the final $1 \times 1$ convolution, which must output
+unbounded logits for the \texttt{BCEWithLogitsLoss}, and the transposed
+convolutions of the decoder, since each of them is directly followed by a block
+that already includes BN.
 
 \subsection{Simple Convolution}
 This is the simplest architecture; the other ones are built from it. 
@@ -293,52 +428,61 @@ The following diagram illustrates the steps the forward function takes for the a
 
 \subsection{HourGlass}
 
-
+HourGlass network is an encoder-decoder architecture with a bottlenek:
+the encoder reduces the resolution with MaxPool and increases the number
+of channels, while the decoder undoes this process with ConvTranspose2d.
+\begin{figure}[H]
+    \centering
+    \resizebox{0.8\textwidth}{!}{%
 \begin{tikzpicture}[
     node distance=0.8cm and 1.1cm,
     font=\sffamily\footnotesize,
     >=Stealth,
-    % Block styles
+    % Block styles (same as the U-Net diagram)
     io/.style={draw=black!80, fill=gray!15, rounded corners=2pt, minimum width=1.8cm, minimum height=0.8cm, align=center, thick},
-    enc/.style={draw=blue!70!black, fill=blue!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.8cm, align=center, thick},
+    enc/.style={draw=blue!70!black, fill=blue!10, rounded corners=2pt, minimum width=3.6cm, minimum height=0.8cm, align=center, thick},
     pool/.style={draw=cyan!70!black, fill=cyan!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.65cm, align=center},
+    lat/.style={draw=red!70!black, fill=red!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.85cm, align=center, thick},
     up/.style={draw=orange!80!black, fill=orange!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.65cm, align=center},
-    dec/.style={draw=teal!70!black, fill=teal!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.8cm, align=center, thick},
+    dec/.style={draw=teal!70!black, fill=teal!10, rounded corners=2pt, minimum width=3.6cm, minimum height=0.8cm, align=center, thick},
     outconv/.style={draw=purple!70!black, fill=purple!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.8cm, align=center, thick},
     arrow/.style={->, thick, draw=black!80},
     dim/.style={font=\scriptsize\ttfamily, text=black!75, align=center}
 ]
 
 % ================= ENCODER (Left Column) =================
-\node[io] (input) {\textbf{Input Tensor}\\$C_{in} \times H \times W$};
+\node[io] (input) {\textbf{Input Image}\\$3 \times H \times W$};
 
-\node[enc, below=0.65cm of input] (enc1) {\textbf{Encoder Block 1}\\$C_{in} \rightarrow C_1$};
-\node[pool, below=0.45cm of enc1] (pool1) {\texttt{self.pool} ($2\times2$)};
+\node[enc, below=0.65cm of input] (enc1) {\textbf{Encoder Block 1}\\$3 \rightarrow C_1$\\(Conv $3\times3$ + BN + ReLU) $\times 2$};
+\node[pool, below=0.45cm of enc1] (pool1) {MaxPool2d ($2\times2$)};
 
-\node[enc, below=0.65cm of pool1] (enc2) {\textbf{Encoder Block 2}\\$C_1 \rightarrow C_2$};
-\node[pool, below=0.45cm of enc2] (pool2) {\texttt{self.pool} ($2\times2$)};
+\node[enc, below=0.9cm of pool1] (enc2) {\textbf{Encoder Block 2}\\$C_1 \rightarrow C_2$\\(Conv $3\times3$ + BN + ReLU) $\times 2$};
+\node[pool, below=0.45cm of enc2] (pool2) {MaxPool2d ($2\times2$)};
 
-\node[enc, below=0.65cm of pool2] (enc3) {\textbf{Encoder Block 3}\\$C_2 \rightarrow C_3$};
-\node[pool, below=0.45cm of enc3] (pool3) {\texttt{self.pool} ($2\times2$)};
+\node[enc, below=0.9cm of pool2] (enc3) {\textbf{Encoder Block 3}\\$C_2 \rightarrow C_3$\\(Conv $3\times3$ + BN + ReLU) $\times 2$};
+\node[pool, below=0.45cm of enc3] (pool3) {MaxPool2d ($2\times2$)};
+
+% ================= LATENT SPACE (no bottleneck block) =================
+\node[lat, below right=0.5cm and 1.4cm of pool3] (latent) {\textbf{Latent representation}\\$C_3 \times \frac{H}{8} \times \frac{W}{8}$};
 
 % ================= DECODER (Right Column - Bottom to Top) =================
 % Level 3 (Bottom)
-\node[up, right=2.6cm of pool3] (up1) {\texttt{upconv[0]}\\$C_3 \rightarrow C_2$};
-\node[dec] (dec1) at ($(enc3 -| up1)$) {\textbf{Decoder Block 1}\\$C_2 \rightarrow C_2$};
+\node[up] (up1) at ($(pool3 -| latent) + (4.5cm, 0)$) {ConvTranspose2d\\$C_3 \rightarrow C_2$};
+\node[dec] (dec1) at ($(enc3 -| up1)$) {\textbf{Decoder Block 1}\\$C_2 \rightarrow C_2$\\(Conv $3\times3$ + BN + ReLU) $\times 2$};
 
 % Level 2 (Middle)
-\node[up] (up2) at ($(pool2 -| up1)$) {\texttt{upconv[1]}\\$C_2 \rightarrow C_1$};
-\node[dec] (dec2) at ($(enc2 -| up1)$) {\textbf{Decoder Block 2}\\$C_1 \rightarrow C_1$};
+\node[up] (up2) at ($(pool2 -| up1)$) {ConvTranspose2d\\$C_2 \rightarrow C_1$};
+\node[dec] (dec2) at ($(enc2 -| up1)$) {\textbf{Decoder Block 2}\\$C_1 \rightarrow C_1$\\(Conv $3\times3$ + BN + ReLU) $\times 2$};
 
 % Level 1 (Top)
-\node[up] (up3) at ($(pool1 -| up1)$) {\texttt{upconv[2]}\\$C_1 \rightarrow C_{out}$};
-\node[dec] (dec3) at ($(enc1 -| up1)$) {\textbf{Decoder Block 3}\\$C_{out} \rightarrow C_{out}$};
+\node[up] (up3) at ($(pool1 -| up1)$) {ConvTranspose2d\\$C_1 \rightarrow C_0$};
+\node[dec] (dec3) at ($(enc1 -| up1)$) {\textbf{Decoder Block 3}\\$C_0 \rightarrow C_0$\\(Conv $3\times3$ + BN + ReLU) $\times 2$};
 
 % ================= OUTPUT =================
-\node[outconv, above=0.65cm of dec3] (last) {\textbf{Final Conv} (\texttt{last\_conv})\\$C_{out} \rightarrow 1$};
-\node[io, above=0.65cm of last] (output) {\textbf{Output Tensor}\\$1 \times H \times W$};
+\node[outconv, above=0.65cm of dec3] (last) {\textbf{Final Conv ($1\times1$)}\\$C_0 \rightarrow 1$ (no BN, no ReLU)};
+\node[io, above=0.65cm of last] (output) {\textbf{Output Mask}\\$1 \times H \times W$};
 
-% ================= VERTICAL & TRANSITION FLOW ARROWS =================
+% ================= VERTICAL FLOW ARROWS =================
 % Encoder
 \draw[arrow] (input) -- (enc1);
 \draw[arrow] (enc1) -- (pool1);
@@ -347,37 +491,43 @@ The following diagram illustrates the steps the forward function takes for the a
 \draw[arrow] (pool2) -- node[left, dim] {$C_2 \times \frac{H}{4} \times \frac{W}{4}$} (enc3);
 \draw[arrow] (enc3) -- (pool3);
 
-% Direct Encoder-to-Decoder transition
-\draw[arrow] (pool3) -- node[above, dim] {Latent Rep.} node[below, dim] {$C_3 \times \frac{H}{8} \times \frac{W}{8}$} (up1);
+% Through the latent space (the only path between encoder and decoder)
+\draw[arrow] (pool3) |- (latent);
+\draw[arrow] (latent) -| (up1);
 
 % Decoder
 \draw[arrow] (up1) -- (dec1);
 \draw[arrow] (dec1) -- node[right, dim] {$C_2 \times \frac{H}{4} \times \frac{W}{4}$} (up2);
-
 \draw[arrow] (up2) -- (dec2);
 \draw[arrow] (dec2) -- node[right, dim] {$C_1 \times \frac{H}{2} \times \frac{W}{2}$} (up3);
-
 \draw[arrow] (up3) -- (dec3);
 
 % Output
 \draw[arrow] (dec3) -- (last);
 \draw[arrow] (last) -- (output);
 
+% ================= NOTES =================
+\node[below=0.3cm of latent, dim] {No skip connections: all the information goes through the latent representation};
+\node[below=0.7cm of latent, dim] {$C_1 = F$, $C_2 = 2F$, $C_3 = 4F$, $C_0 = F/2$ \quad ($F$ = base number of features; depth $D = 3$)};
+
 % ================= SECTION LABELS =================
 \node[above=0.25cm of input, font=\sffamily\bfseries\small, text=blue!70!black] {ENCODER (Downsampling)};
 \node[above=0.25cm of output, font=\sffamily\bfseries\small, text=teal!70!black] {DECODER (Upsampling)};
 
-\end{tikzpicture}
+\end{tikzpicture}%
+}
+\caption{HourGlass network diagram (depth $D = 3$).}
+\label{fig:hourglass-dia}
+\end{figure}
 
 \subsection{U-Net}
 U-Net architecture is similar to the previous ones. The main difference here is that it has \textit{skip connections}. 
+This connections concatenate the feature maps from the encoder to the corresponding layer on the decoder feature map path. This methodology is useful for recovering fine spatial details. 
+Table \ref{tab:unet_architecture} lists the hyperparameters used for this architecture Similar to the previous ones, the base feature count, the encoder depth, encoder channels, the bottleneck block and the decoder channels
+are computed from the parameters of the function. Originally, the encoder channels was (3, 16, 32, 64) and decoder channel was (64, 32, 16, 8).
 
-Skip connections concatenate the feature maps from the encoder to the corresponding layer on the decoder feature map path. This methodology is useful for recovering fine spatial details. 
-
-\begin{table}[htbp]
+\begin{table}[H]
     \centering
-    \caption{Dynamic U-Net Architecture Hyperparameters and Layer Configurations}
-    \label{tab:unet_architecture}
     \begin{tabular}{ll}
         \toprule
         \textbf{Parameter} & \textbf{Value} \\
@@ -394,20 +544,54 @@ Skip connections concatenate the feature maps from the encoder to the correspond
         Output Convolution & \texttt{Conv2d} (in $= F/2$, out $= 1$, kernel size $= 1$) \\
         \bottomrule
     \end{tabular}
+        \caption{Dynamic U-Net Architecture Hyperparameters and Layer Configurations}
+    \label{tab:unet_architecture}
 \end{table}
 
+Figure \ref{fig:unet-dia} illustrates the procedure followed by the UNet network 
+The following block of code shows the implementation of the forward pass for this network. 
+Here we can observe the skip connection mechanism, where features from the encoder are concatenated with the upsampled features in the decoder. Also, it is important to note that, to get one channel at the end, a single last convolution is implemented.
+
+
+\begin{lstlisting}[language=Python, caption={Forward pass implementation of the UNet network}, label={lst:f_unet}]
+        def forward(self, x):
+            skip_connections = []  # these will be concatenated
+            for block in self.enc_blocks:
+                x = block(x)
+                skip_connections.append(x)
+                x = self.pooling(x)
+            x = self.bottleneck(x)
+            self.latent_size = tuple(x.shape[1:])   # (C, H, W)
+            # now, from bottom to up: we concatenate the upsampled with the encoder results
+            skip_connections.reverse()
+            for i in range(len(self.channels) - 1):
+                # pass the inputs through the upsampler blocks
+                # upconvolutions
+                x = self.upconv[i](x) # Upconvolution
+                # Apply the skip connections:  concat
+                x = torch.cat((x, skip_connections[i]), dim=1)
+                x = self.dec_blocks[i](x) 
+            # Last conv to get 1 channel
+            x = self.last_conv(x)
+            return x
+\end{lstlisting}
+
+
+\begin{figure}[H]
+    \centering
+    \resizebox{0.8\textwidth}{!}{%
 \begin{tikzpicture}[
     node distance=0.8cm and 1.1cm,
     font=\sffamily\footnotesize,
     >=Stealth,
     % Block styles
     io/.style={draw=black!80, fill=gray!15, rounded corners=2pt, minimum width=1.8cm, minimum height=0.8cm, align=center, thick},
-    enc/.style={draw=blue!70!black, fill=blue!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.8cm, align=center, thick},
+    enc/.style={draw=blue!70!black, fill=blue!10, rounded corners=2pt, minimum width=3.6cm, minimum height=0.8cm, align=center, thick},
     pool/.style={draw=cyan!70!black, fill=cyan!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.65cm, align=center},
-    bot/.style={draw=red!70!black, fill=red!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.85cm, align=center, thick},
+    bot/.style={draw=red!70!black, fill=red!10, rounded corners=2pt, minimum width=3.6cm, minimum height=0.85cm, align=center, thick},
     up/.style={draw=orange!80!black, fill=orange!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.65cm, align=center},
     cat/.style={draw=violet!80!black, fill=violet!12, rounded corners=2pt, minimum width=2.4cm, minimum height=0.65cm, align=center, thick},
-    dec/.style={draw=teal!70!black, fill=teal!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.8cm, align=center, thick},
+    dec/.style={draw=teal!70!black, fill=teal!10, rounded corners=2pt, minimum width=3.6cm, minimum height=0.8cm, align=center, thick},
     outconv/.style={draw=purple!70!black, fill=purple!10, rounded corners=2pt, minimum width=2.4cm, minimum height=0.8cm, align=center, thick},
     arrow/.style={->, thick, draw=black!80},
     skip/.style={->, thick, dashed, draw=violet!80!black},
@@ -415,38 +599,38 @@ Skip connections concatenate the feature maps from the encoder to the correspond
 ]
 
 % ================= ENCODER (Left Column) =================
-\node[io] (input) {\textbf{Input Image}\\$C_{in} \times H \times W$};
+\node[io] (input) {\textbf{Input Image}\\$3 \times H \times W$};
 
-\node[enc, below=0.65cm of input] (enc1) {\textbf{Encoder Block 1}\\$C_{in} \rightarrow C_1$};
+\node[enc, below=0.65cm of input] (enc1) {\textbf{Encoder Block 1}\\$3 \rightarrow C_1$\\(Conv $3\times3$ + BN + ReLU) $\times 2$};
 \node[pool, below=0.45cm of enc1] (pool1) {MaxPool2d ($2\times2$)};
 
-\node[enc, below=0.65cm of pool1] (enc2) {\textbf{Encoder Block 2}\\$C_1 \rightarrow C_2$};
+\node[enc, below=2.2cm of pool1] (enc2) {\textbf{Encoder Block 2}\\$C_1 \rightarrow C_2$\\(Conv $3\times3$ + BN + ReLU) $\times 2$};
 \node[pool, below=0.45cm of enc2] (pool2) {MaxPool2d ($2\times2$)};
 
-\node[enc, below=0.65cm of pool2] (enc3) {\textbf{Encoder Block 3}\\$C_2 \rightarrow C_3$};
+\node[enc, below=2.2cm of pool2] (enc3) {\textbf{Encoder Block 3}\\$C_2 \rightarrow C_3$\\(Conv $3\times3$ + BN + ReLU) $\times 2$};
 \node[pool, below=0.45cm of enc3] (pool3) {MaxPool2d ($2\times2$)};
 
 % ================= BOTTLENECK =================
-\node[bot, below right=0.5cm and 1.4cm of pool3] (bottleneck) {\textbf{Bottleneck Block}\\$C_3 \rightarrow C_b$ ($ \frac{H}{8} \times \frac{W}{8} $)};
+\node[bot, below right=0.5cm and 1.4cm of pool3] (bottleneck) {\textbf{Bottleneck Block}\\$C_3 \rightarrow C_3$\\(Conv $3\times3$ + BN + ReLU) $\times 2$};
 
 % ================= DECODER (Right Column - Bottom to Top) =================
 % Level 3 (Bottom)
-\node[up] (up1) at ($(pool3 -| bottleneck) + (3.8cm, 0)$) {ConvTranspose2d\\$C_b \rightarrow C_3$};
-\node[cat] (cat1) at ($(enc3 -| up1)$) {\textbf{Concat} (\texttt{dim=1})\\$C_3 + C_3 = 2C_3$};
-\node[dec, above=0.45cm of cat1] (dec1) {\textbf{Decoder Block 1}\\$2C_3 \rightarrow C_3$};
+\node[up] (up1) at ($(pool3 -| bottleneck) + (4.5cm, 0)$) {ConvTranspose2d\\$C_3 \rightarrow C_2$};
+\node[cat] (cat1) at ($(enc3 -| up1)$) {\textbf{Concat} (\texttt{dim=1})\\$C_2 + C_3$};
+\node[dec, above=0.45cm of cat1] (dec1) {\textbf{Decoder Block 1}\\$C_2 + C_3 \rightarrow C_2$\\(Conv $3\times3$ + BN + ReLU) $\times 2$};
 
 % Level 2 (Middle)
-\node[up] (up2) at ($(pool2 -| up1)$) {ConvTranspose2d\\$C_3 \rightarrow C_2$};
-\node[cat] (cat2) at ($(enc2 -| up1)$) {\textbf{Concat} (\texttt{dim=1})\\$C_2 + C_2 = 2C_2$};
-\node[dec, above=0.45cm of cat2] (dec2) {\textbf{Decoder Block 2}\\$2C_2 \rightarrow C_2$};
+\node[up] (up2) at ($(pool2 -| up1)$) {ConvTranspose2d\\$C_2 \rightarrow C_1$};
+\node[cat] (cat2) at ($(enc2 -| up1)$) {\textbf{Concat} (\texttt{dim=1})\\$C_1 + C_2$};
+\node[dec, above=0.45cm of cat2] (dec2) {\textbf{Decoder Block 2}\\$C_1 + C_2 \rightarrow C_1$\\(Conv $3\times3$ + BN + ReLU) $\times 2$};
 
 % Level 1 (Top)
-\node[up] (up3) at ($(pool1 -| up1)$) {ConvTranspose2d\\$C_2 \rightarrow C_1$};
-\node[cat] (cat3) at ($(enc1 -| up1)$) {\textbf{Concat} (\texttt{dim=1})\\$C_1 + C_1 = 2C_1$};
-\node[dec, above=0.45cm of cat3] (dec3) {\textbf{Decoder Block 3}\\$2C_1 \rightarrow C_1$};
+\node[up] (up3) at ($(pool1 -| up1)$) {ConvTranspose2d\\$C_1 \rightarrow C_0$};
+\node[cat] (cat3) at ($(enc1 -| up1)$) {\textbf{Concat} (\texttt{dim=1})\\$C_0 + C_1$};
+\node[dec, above=0.45cm of cat3] (dec3) {\textbf{Decoder Block 3}\\$C_0 + C_1 \rightarrow C_0$\\(Conv $3\times3$ + BN + ReLU) $\times 2$};
 
 % ================= OUTPUT =================
-\node[outconv, above=0.65cm of dec3] (last) {\textbf{Final Conv ($1\times1$)}\\$C_1 \rightarrow 1$};
+\node[outconv, above=0.65cm of dec3] (last) {\textbf{Final Conv ($1\times1$)}\\$C_0 \rightarrow 1$ (no BN, no ReLU)};
 \node[io, above=0.65cm of last] (output) {\textbf{Output Mask}\\$1 \times H \times W$};
 
 % ================= VERTICAL FLOW ARROWS =================
@@ -459,17 +643,17 @@ Skip connections concatenate the feature maps from the encoder to the correspond
 \draw[arrow] (enc3) -- (pool3);
 
 % Bottleneck transitions
-\draw[arrow] (pool3) |- (bottleneck);
+\draw[arrow] (pool3) |- node[below right, dim] {$C_3 \times \frac{H}{8} \times \frac{W}{8}$} (bottleneck);
 \draw[arrow] (bottleneck) -| (up1);
 
 % Decoder
 \draw[arrow] (up1) -- (cat1);
 \draw[arrow] (cat1) -- (dec1);
-\draw[arrow] (dec1) -- node[right, dim] {$C_3 \times \frac{H}{4} \times \frac{W}{4}$} (up2);
+\draw[arrow] (dec1) -- node[right, dim] {$C_2 \times \frac{H}{4} \times \frac{W}{4}$} (up2);
 
 \draw[arrow] (up2) -- (cat2);
 \draw[arrow] (cat2) -- (dec2);
-\draw[arrow] (dec2) -- node[right, dim] {$C_2 \times \frac{H}{2} \times \frac{W}{2}$} (up3);
+\draw[arrow] (dec2) -- node[right, dim] {$C_1 \times \frac{H}{2} \times \frac{W}{2}$} (up3);
 
 \draw[arrow] (up3) -- (cat3);
 \draw[arrow] (cat3) -- (dec3);
@@ -483,11 +667,17 @@ Skip connections concatenate the feature maps from the encoder to the correspond
 \draw[skip] (enc2.east) -- node[above, font=\scriptsize\sffamily, text=violet!80!black] {Skip connection (\texttt{skip\_connections[1]})} (cat2.west);
 \draw[skip] (enc3.east) -- node[above, font=\scriptsize\sffamily, text=violet!80!black] {Skip connection (\texttt{skip\_connections[0]})} (cat1.west);
 
+\node[below=0.3cm of bottleneck, dim] {$C_1 = F$, $C_2 = 2F$, $C_3 = 4F$, $C_0 = F/2$ \quad ($F$ = base number of features; depth $D = 3$)};
+
 % ================= SECTION LABELS =================
 \node[above=0.25cm of input, font=\sffamily\bfseries\small, text=blue!70!black] {ENCODER (Downsampling)};
 \node[above=0.25cm of output, font=\sffamily\bfseries\small, text=teal!70!black] {DECODER (Upsampling)};
 
-\end{tikzpicture}
+\end{tikzpicture}%
+}
+\caption{UNet network diagram}
+\label{fig:unet-dia}
+\end{figure}
 
 \subsection{Training setup and evaluation}
 \label{sec:setup}
@@ -536,13 +726,57 @@ Skip connections concatenate the feature maps from the encoder to the correspond
 %   curvas más suaves y menos picos.
 % - Mirar en la columna lr cuándo baja y si coincide con mejoras de val.
 
+% \clearpage: places any pending Methodology figure (diagrams) before the results
+\clearpage
 \section{Results and Discussion}
+In this section, we present the results obtained for each network. We ran a total of 3 seeds for each configuration
+of HourGlass and U-Net network. Also, the latent size of each one was stored in a text document called \texttt{latent\_size\_\{network name\}.txt}.
+
 \subsection{Simple Convolution}
 \subsection{HourGlass}
 \subsection{U-Net}
 % (Estas tres subsecciones por modelo pueden quedar redundantes con
 %  "HourGlass vs U-Net": decidir si se fusionan o se eliminan.
 %  SimpleConv ya no está en run_exp.py.)
+We trained U-Net with three combinations of base features and depth, each with
+three seeds. Figure~\ref{fig:unetplot} shows the training, validation and test
+losses, and Table~\ref{tab:unet_results} the test metrics.
+
+The three models converge in a similar way. The validation loss stabilises after
+approximately 15 to 20 epochs, while the training loss keeps decreasing slowly.
+The persistent gap between training and validation loss indicates mild
+overfitting, but the validation loss does not increase, so there is no sign of
+severe overfitting.
+
+Increasing the size from $(32,3)$ to $(64,4)$ improves the mean IoU from 0.743
+to 0.799. A further increase to $(128,5)$ brings no gain (0.789), despite using
+16 times more parameters. A possible explanation is that the training set, with
+only 23 videos, has too little variety to benefit from a larger model. Therefore, we consider $(64,4)$ the best trade-off.
+
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\textwidth]{results_plots/loss_curves_UNet.png}
+    \caption{U-Net training, validation and test losses for three
+    configurations. Lines show the mean over 3 seeds and bands $\pm 1$ standard
+    deviation.}
+    \label{fig:unetplot}
+\end{figure}
+
+\begin{table}[H]
+    \centering
+    \begin{tabular}{ccccc}
+        \toprule
+        (features, depth) & Bottleneck & Parameters & IoU & Dice \\
+        \midrule
+        $(32,3)$  & $128\times16\times16$ & 0.8\,M  & $0.743\pm0.020$ & $0.843\pm0.014$ \\
+        $(64,4)$  & $512\times8\times8$   & 13.2\,M & $0.799\pm0.024$ & $0.879\pm0.018$ \\
+        $(128,5)$ & $2048\times4\times4$  & 212\,M  & $0.789\pm0.023$ & $0.871\pm0.018$ \\
+        \bottomrule
+    \end{tabular}
+    \caption{U-Net test results (mean $\pm$ standard deviation over 3 seeds).}
+    \label{tab:unet_results}
+\end{table}
 
 \subsection{HourGlass vs U-Net}
 \label{sec:main_results}
@@ -608,60 +842,192 @@ Skip connections concatenate the feature maps from the encoder to the correspond
 \subsection{Effect of data leakage}
 \label{sec:leakage_results}
 % Remitir a la Sección~\ref{sec:leakage} para la explicación del problema.
-% Tabla con la test loss (BCE) de ambos splits. Valores del split antiguo
-% sacados de ablations/1_frameSplit_noBN/*/training_history_*.csv:
-% \begin{table}[h]
+%
+% IDEA CENTRAL: no comparar la test loss absoluta entre splits (las ejecuciones
+% antiguas no tenían BN ni augmentation y muchas no aprendieron), sino el
+% GAP entre train y test dentro de cada split.
+% - Frame-level: train y test casi iguales (test/train ~1.2) -> el test se
+%   comporta como datos ya vistos (interpolación entre frames vecinos).
+% - Video-level: test 3-5 veces mayor que train -> aparece el gap normal entre
+%   datos vistos y no vistos.
+%
+% Tabla (losses BCE). Fuentes:
+% - Frame-level: ablations/1_frameSplit_noBN/*/training_history_*.csv,
+%   ÚLTIMA época (no había validación; elegir el mínimo de test sería hacer trampa).
+% - Video-level: output_*_aug_seed{1,2,3}/training_history_*.csv, época elegida
+%   por la val loss. Rango de las 3 semillas.
+% \begin{table}[ht]
 %     \centering
-%     \begin{tabular}{lcccc}
+%     \small
+%     \begin{tabular}{llccc}
 %         \toprule
-%         & \multicolumn{2}{c}{Frame-level split} & \multicolumn{2}{c}{Video-level split} \\
-%         \cmidrule(lr){2-3} \cmidrule(lr){4-5}
-%         Model (features, depth) & Best test & Final test & Best test & Final test \\
+%         Model & Split & Train loss & Test loss & Test / Train \\
 %         \midrule
-%         U-Net (32, 3)      & 0.0525 & 0.0565 & ... & ... \\
-%         U-Net (64, 4)      & 0.4146 & 0.6678 & ... & ... \\
-%         U-Net (128, 5)     & 0.4736 & 0.4806 & ... & ... \\
-%         HourGlass (64, 4)  & 0.6525 & 0.6555 & ... & ... \\
-%         HourGlass (128, 4) & 0.6524 & 0.6525 & ... & ... \\
+%         U-Net (32, 3)     & Frame-level & 0.048       & 0.057       & 1.2 \\
+%         U-Net (32, 3)     & Video-level & 0.055--0.075 & 0.23--0.29 & 3.4--4.9 \\
 %         \bottomrule
 %     \end{tabular}
-%     \caption{Test loss (BCE) with the frame-level and video-level splits.}
+%     \caption{Train and test loss (BCE) with the frame-level and video-level splits.}
 %     \label{tab:leakage_results}
 % \end{table}
-
+%
 % Ideas para la discusión:
-% - ¿Cuánto sube la test loss con el split por vídeo? = cuánto inflaba la fuga.
-% - ¿Se mantiene el ranking entre modelos? Si sí, la comparación relativa sigue valiendo.
-% - Curvas de convergencia: con fuga train/test casi pegadas; sin fuga, más separación.
-% - Ojo: solo U-Net (32,3) aprendió de verdad; el resto se queda en ~0.65 y
-%   U-Net (64,4) diverge en la época 2 (train loss 186) -> tema de entrenamiento
-%   (¿lr?), no de la fuga. Limita la comparación.
+% - Con el split por frames, el test loss es casi igual al train loss: el modelo
+%   no se está evaluando en datos nuevos. Las métricas del template eran engañosas.
+% - Con el split por vídeo el test loss es 3-5x el train -> generalizar a personas/
+%   vídeos nuevos es bastante más difícil de lo que parecía.
+% - Misma arquitectura (U-Net (32,3)) en ambos splits -> lo único que cambia es el split
+%   (y BN/augmentation/épocas, ver limitaciones).
+% - Curvas: poner lado a lado convergence_plot.png de
+%   ablations/1_frameSplit_noBN/output_UNet_32_3 (curvas pegadas) y
+%   output_UNet_32_3_aug_seed1 (curvas separadas). Opcional pero muy visual.
+%
+% Limitaciones (decirlas):
+% - Las configuraciones no son idénticas: el video-level lleva BN, augmentation,
+%   30 épocas y scheduler; el frame-level no. Por eso se compara el gap, no el valor.
+% - Con augmentation la train loss se mide sobre imágenes aumentadas (algo más
+%   difícil) -> si acaso el gap real es todavía mayor.
+% - Del split antiguo no hay IoU/Dice (no se calculaban). Se podría reevaluar
+%   los .pth antiguos sobre su test_data.csv en el cluster (opcional).
+% - Varias ejecuciones antiguas (HourGlass (64,4), (128,4), U-Net (64,4), (128,5))
+%   no aprendieron (loss ~0.65) -> problema de entrenamiento, se resolvió con BN
+%   (Sección~\ref{sec:batchnorm}); no se usan aquí.
+As explained in Section~\ref{sec:leakage}, the original frame-level split places neighbouring frames of the same video in both training and test sets.
+To quantify its effect, we compared the train and test losses of the same architecture (U-Net with 32 base features and depth 3), under both splits.
 
+Figure~\ref{fig:leakage_curves} shows the convergence of the training and test loss for both splits.
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=\linewidth]{figures/leakage_curves.pdf}
+    \caption{Convergence of U-Net (32, 3) with (a) the original frame-level split
+             and (b) the video-level split. Both panels share the same y-axis.}
+    \label{fig:leakage_curves}
+\end{figure}
+(a) With the split by frames, train and test loss descend together and end up almost equal: 0.048 and 0.057.
+
+(b) With the split by videos, the train loss descends smoothly, but the test loss remains much higher (0.23-0.29 across the three seeds), Table~\ref{tab:leakage_results}.
+
+\begin{table}[H]
+     \centering
+     \small
+     \begin{tabular}{llccc}
+         \toprule
+         Model & Split & Train loss & Test loss & Test / Train \\
+         \midrule
+         U-Net (32, 3)     & Frame-level & 0.048       & 0.057       & 1.2 \\
+         U-Net (32, 3)     & Video-level & 0.055--0.075 & 0.23--0.29 & 3.4--4.9 \\
+         \bottomrule
+     \end{tabular}
+     \caption{Train and test loss (BCE) with the frame-level and video-level splits.}
+     \label{tab:leakage_results}
+ \end{table}
+
+
+It is clearly seen that the frame-level split leads to a test loss that closely follows the training loss, indicating
+that the model is evaluated on data very similar to what it has already seen.
+On the other hand, the video-level split shows us a significant gap between the training and test loss, which is what one would expect when evaluating on unseen data.
+The loss gap between both splits shows us that the generalizing to people and videos not seen during training is significantly more difficult than what the frame-level split suggested.
+
+\textbf{Limitations:} The configurations are not identical: the video-level split uses batch normalization, data augmentation, 30 epochs and a learning rate scheduler, 
+while the frame-level split does not. Therefore, we compare the gap rather than the absolute values.
+
+All the remaining resylts are obtained with the video-level split, which is the appropiate way to evaluate the model's generalization capabilities.
 \subsection{Effect of Batch Normalization}
-% - Comparar sin BN vs con BN: ablations/2_ y 3_ (sin BN) vs ablations/4_, 5_, 6_ (con BN).
-% - ¿Cuántos entrenamientos se quedan "muertos" en cada caso?
-% - Curvas de convergencia: con BN la loss debería bajar desde la época 0.
-% Datos que ya tenemos (U-Net (64,4), 20 épocas, lr 1e-3):
-% - Sin BN, sin aug: aprende pero test ~0.69 (último 10 ép.), val y test no correlan (-0.09).
-% - Sin BN, con aug: muerto desde la época 0 (train 0.676 plano).
-% - Con BN, sin aug (seed 42): IoU 0.782, Dice 0.867; train empieza en 0.25.
-% - Con BN, con aug (seed 42): IoU 0.781, Dice 0.871; train empieza en 0.36.
-% - Sin BN, 5 de 7 entrenamientos se quedaron muertos; con BN, 0 de los hechos hasta ahora.
-% \begin{table}[h]
+\label{sec:bn_results}
+% Remitir a la Sección~\ref{sec:batchnorm} (qué es BN y dónde está en el bloque).
+%
+% IDEA CENTRAL: sin BN la red no entrena de forma fiable; con BN entrena siempre.
+% Además, el data augmentation solo es viable con BN.
+%
+% Datos: ablaciones de U-Net (64, 4), split por vídeo, 20 épocas, lr fijo 1e-3,
+% sin scheduler, 1 ejecución por caso. Carpetas ablations/2_ a 5_.
+% Losses en la época elegida por validación; IoU/Dice solo de las que tienen
+% test_metrics.txt (4_ y 5_).
+% \begin{table}[ht]
 %     \centering
-%     \begin{tabular}{lcc}
+%     \small
+%     \begin{tabular}{llcccc}
 %         \toprule
-%         Model (features, depth) & Without BN & With BN \\
+%         BN & Augmentation & Train loss (first $\rightarrow$ last) & Val loss & Test loss & IoU \\
 %         \midrule
-%         U-Net (64, 4)      & ... & ... \\
-%         HourGlass (64, 4)  & ... & ... \\
-%         ... \\
+%         No  & No  & 0.625 $\rightarrow$ 0.217 & 0.388 & 0.743 & -- \\
+%         No  & Yes & 0.675 $\rightarrow$ 0.677 & 0.678 & 0.646 & -- \\
+%         Yes & No  & 0.252 $\rightarrow$ 0.041 & 0.151 & 0.228 & 0.782 \\
+%         Yes & Yes & 0.363 $\rightarrow$ 0.068 & 0.138 & 0.231 & 0.781 \\
 %         \bottomrule
 %     \end{tabular}
-%     \caption{Test loss with and without Batch Normalization.}
+%     \caption{Effect of Batch Normalization and data augmentation on U-Net (64, 4)
+%              (20 epochs, constant learning rate, one run per configuration).}
 %     \label{tab:bn_results}
 % \end{table}
+% (Alternativa de formato: tabla 2x2 con BN en filas y augmentation en columnas.)
+%
+% Ideas para la discusión:
+% - Sin BN, sin aug: aprende, pero mal: train baja lento (0.22 al final) y
+%   test 0.74 en la mejor época por val -> no generaliza.
+% - Sin BN, con aug: entrenamiento "muerto": loss plana en ~0.676 desde la
+%   época 0 -> predice lo mismo para todos los píxeles (ReLUs muertas, gradiente ~0).
+% - Con BN: los dos casos entrenan; la loss arranca mucho más baja (0.25-0.36
+%   vs 0.63-0.68) y el test baja de 0.74 a 0.23.
+% - El augmentation solo es viable con BN: las imágenes aumentadas son más
+%   variadas (color, recortes, rotaciones) y sin normalizar las activaciones
+%   la red no consigue empezar a aprender. Enlazar con Sección~\ref{sec:augmentation}.
+% - Contexto: sin BN se quedaron muertos 5 de 7 entrenamientos (incluye los del
+%   split por frames: HourGlass (64,4), (128,4), U-Net (64,4), (128,5) y el de aug);
+%   con BN, 0 de todos los entrenamientos hechos (18 del run_exp + ablaciones).
+%
+% Figura opcional: curvas de convergencia de las 4 ablaciones (2x2), mismo eje Y,
+% como la de leakage (figures/make_leakage_plot.py se puede adaptar).
+%
+% Limitaciones (decirlas):
+% - 20 épocas, lr fijo, sin scheduler, 1 ejecución por caso (4_ y 5_ con seed 42;
+%   2_ y 3_ sin seed fija) -> resultado cualitativo, no una media.
+% - Las de BN con y sin aug dan IoU casi igual (0.782 vs 0.781): el efecto del
+%   augmentation se discute en la sección siguiente (Effect of data augmentation).
 
+To evaluate the effect of Batch Normalization (Section~\ref{sec:batchnorm}), we trained U-Net (64, 4) with 
+and without BN, and with and without data augmentation. Unlike the final experiments, these ablation studies
+were performed with a fixed learning rate of $10^{-3}$ and 20 epochs.
+Table~\ref{tab:bn_results} summarizes the results.
+\begin{table}[H]
+    \centering
+    \small
+    \begin{tabular}{llcccc}
+        \toprule
+        BN & Augmentation & Train loss (first $\rightarrow$ last) & Val loss & Test loss & IoU \\
+        \midrule
+        No  & No  & 0.625 $\rightarrow$ 0.217 & 0.388 & 0.743 & -- \\
+        No  & Yes & 0.675 $\rightarrow$ 0.677 & 0.678 & 0.646 & -- \\
+        Yes & No  & 0.252 $\rightarrow$ 0.041 & 0.151 & 0.228 & 0.782 \\
+        Yes & Yes & 0.363 $\rightarrow$ 0.068 & 0.138 & 0.231 & 0.781 \\
+        \bottomrule
+    \end{tabular}
+    \caption{Effect of Batch Normalization and data augmentation on U-Net (64, 4)
+             (20 epochs, constant learning rate, one run per configuration).
+             Validation and test losses are taken at the epoch with the lowest
+             validation loss.}
+    \label{tab:bn_results}
+\end{table}
+% Figura con las curvas de las 4 ablaciones (generada con figures/make_bn_plot.py).
+% Muévela donde quieras dentro de la sección y cítala con Figure~\ref{fig:bn_curves}.
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{figures/bn_curves.pdf}
+    \caption{Training (a) and validation (b) loss of U-Net (64, 4) with and
+             without Batch Normalization (colour) and data augmentation (line style).}
+    \label{fig:bn_curves}
+\end{figure}
+
+As shown in Figure~\ref{fig:bn_curves}, \textbf{without BN}, the network either learns poorly or fails to learn at all, which suggests vanishing gradients or dying ReLU.
+While \textbf{with BN}, both configurations train properly: the training loss starts much lower (0.25--0.36 vs 0.63--0.68) and the test loss 
+drops from 0.74 to 0.23. 
+
+These results also suggest that BN is needed to train with data augmentation, 
+since without BN the training process is not robust enough to handle the increased variability.
+
+Since each configuration was trained once, these results should be taken as
+qualitative. The effect of data augmentation is discussed in the next section.
 \subsection{Effect of data augmentation}
 % - Mismo modelo con BN, AUGMENT = False vs True (ablations/4_ vs ablations/5_).
 % - Mismo split (mismos vídeos de val y test) -> comparación justa.
