@@ -61,11 +61,11 @@ $\times$ 3 seeds $\times$ 3 configurations) to compare the real differences betw
 \section{Dataset}
 \label{sec:dataset}
 Before defining our architectures, first we need to describe the chosen dataset for the segmentation task.
- The dataset is derived from TikTok dance sequences, and the task is to perform binary segmentation, distinguishing the background from the main actor.
+The dataset is derived from TikTok dance sequences, and the task is to perform binary segmentation, distinguishing the background from the main actor.
 \subsection{Description}
-The dataset consists of a set of RGB images with their corresponding ground-truth mask. The resolution of each image is 76x136 (width x height), meaning that
+The dataset consists of a set of RGB images with their corresponding ground-truth mask. The resolution of each image is $76\times136$ (width $\times$ height), meaning that
 they are tall and narrow, which corresponds to the format of TikTok videos.
- The following table lists the main characteristics
+The following table lists the main characteristics
 of the images and the videos. 
 \begin{table}[H]
     \centering
@@ -94,11 +94,11 @@ of the images and the videos.
     \end{tabular}
 \end{table}
 
-From table \ref{tab:dataset_stats} we can notice that theres little variaty for the network training, since there are 8033 images from
-only 33 videos, this can lead to an overfit training. Also, the videos are unequal, because there is a 690-frame video; there is a huge difference
+From Table~\ref{tab:dataset_stats} we can notice that there is little variety for the network training, since there are 8033 images from
+only 33 videos; this can lead to overfitting. Also, the videos are unequal, because there is a 690-frame video; there is a huge difference
 between the maximum number of frames and the minimum one. 
 
-Each image has only one person on it, with a different pose and background, as it is illustrated in figure \ref{fig:dataset_examples}.
+Each image has only one person in it, with a different pose and background, as illustrated in Figure~\ref{fig:dataset_examples}.
 
 \begin{figure}[H]
      \centering
@@ -186,7 +186,7 @@ videos for testing results in more than 20\% of the frames being in the test set
     \label{tab:split_distribution}
 \end{table}
 
-From the 28 training videos, 15\% were randomly selected again with GroupShuffleSplit to create a validation set. This allowed us to pick the best model based on the validation loss, avoiding overfitting, while keeping the test unseen until the final evaluation.
+From the 28 training videos, 15\% were randomly selected again with GroupShuffleSplit to create a validation set. This allowed us to pick the best model based on the validation loss, avoiding overfitting, while keeping the test set unseen until the final evaluation.
 \begin{table}[h]
     \centering
     \begin{tabular}{lcccc}
@@ -208,11 +208,11 @@ From the 28 training videos, 15\% were randomly selected again with GroupShuffle
 \label{sec:augmentation}
 We applied data augmentation to the training set to increase the variety of images and masks, which helps 
 the model generalize better to unseen data. The augmentations were applied on-the-fly during training, meaning that each epoch could see different transformations of the same image.
-We decided to do this since we noticed that the predicted masks were poor in the test. 
+We decided to do this since we noticed that the predicted masks were poor on the test set. 
 By analyzing the obtained masks, we noticed
-that the model tended to segment by color or texture instead of the person's shape; this was a consecuence of having few variaty of images from the video. 
+that the model tended to segment by color or texture instead of the person's shape; this was a consequence of having little variety of images in the videos. 
 
-The table \ref{tab:augmentation} lists the types of geometric transformations and photometric transformations applied to the training set, along with their parameters and purpose.
+Table~\ref{tab:augmentation} lists the types of geometric transformations and photometric transformations applied to the training set, along with their parameters and purpose.
 \begin{table}[H]
     \centering
     \small
@@ -242,7 +242,7 @@ The table \ref{tab:augmentation} lists the types of geometric transformations an
 \end{table}
 
 \section{Methodology}
-To implement these two algorithms, we modified the given template. First, the simple convolution was coded, followed by HourGlass architecture, and finally U-Net. In this section, we describe the methodology followed for each architecture. 
+To implement these two algorithms, we modified the given template. First, the simple convolution was coded, followed by the HourGlass architecture, and finally U-Net. In this section, we describe the methodology followed for each architecture. 
 
 \subsection{Batch Normalization}
 
@@ -251,10 +251,10 @@ All three architectures are built from the same basic block, which is used in
 the encoder, the bottleneck and the decoder. In the original template, this block
 consisted of two $3 \times 3$ convolutions with a ReLU activation. In our final
 version, each convolution is followed by a Batch Normalization layer and a
-ReLU, that is, \ \textit{conv $\rightarrow$ BN $\rightarrow$ ReLU $\rightarrow$ conv
+ReLU, that is, \textit{conv $\rightarrow$ BN $\rightarrow$ ReLU $\rightarrow$ conv
 $\rightarrow$ BN $\rightarrow$ ReLU}, as in the original U-Net~\cite{ronneberger2015unet}.
 
-We added BN because several of our first trainings did not learn at all: the loss
+We added BN because several of our first training runs did not learn at all: the loss
 stayed flat, which means that the
 network predicted the same value for every pixel. This happened
 with HourGlass (64, 4) and with U-Net (64, 4) when data augmentation was enabled.
@@ -270,7 +270,7 @@ rescales the result with two learned parameters $\gamma$ and $\beta$:
 \end{equation}
 Keeping the activations centred and with a similar scale prevents
 all the ReLUs from dying at the same time and makes the gradients more stable. The effect
-on our trainings is shown in Section~\ref{sec:bn_results}.
+on our training runs is shown in Section~\ref{sec:bn_results}.
 
 Two layers do not use BN: the final $1 \times 1$ convolution, which must output
 unbounded logits for the \texttt{BCEWithLogitsLoss}, and the transposed
@@ -408,7 +408,7 @@ The following diagram illustrates the steps the forward function takes for the a
 
 \subsection{HourGlass}
 
-HourGlass network is an encoder-decoder architecture with a bottleneck:
+The HourGlass network is an encoder-decoder architecture with a bottleneck:
 the encoder reduces the resolution with \texttt{MaxPool2d} and increases the number
 of channels, while the decoder undoes this process with \texttt{ConvTranspose2d}.
 
@@ -443,7 +443,7 @@ Figure~\ref{fig:hourglass-dia} shows the resulting architecture for $D = 3$.
     \label{tab:hourglass_architecture}
 \end{table}
 
-In the following diagram, we illustrate the HourGlass architecture with $F=64$ and $D=4$.
+In the following diagram, we illustrate the HourGlass architecture with $D=3$.
 \begin{figure}[H]
     \centering
     \resizebox{0.8\textwidth}{!}{%
@@ -581,10 +581,10 @@ it matches the expected size computed from the input size, the number of base fe
 In Table~\ref{tab:hourglass_latent} we can see that the number of values in the latent representation is constant (32\,768) for all three configurations, 
 since in all of our configurations, when we increase the depth of the encoder, we also double the number of base features.
 \subsection{U-Net}
-U-Net architecture is similar to the previous ones. The main difference here is that it has \textit{skip connections}. 
-This connections concatenate the feature maps from the encoder to the corresponding layer on the decoder feature map path. This methodology is useful for recovering fine spatial details. 
+The U-Net architecture is similar to the previous ones. The main difference here is that it has \textit{skip connections}. 
+These connections concatenate the feature maps from the encoder to the corresponding layer on the decoder feature map path. This methodology is useful for recovering fine spatial details. 
 Table \ref{tab:unet_architecture} lists the hyperparameters used for this architecture. Similar to the previous ones, the base feature count, the encoder depth, encoder channels, the bottleneck block and the decoder channels
-are computed from the parameters of the function. Originally, the encoder channels was (3, 16, 32, 64) and decoder channel was (64, 32, 16, 8).
+are computed from the parameters of the function. Originally, the encoder channels were (3, 16, 32, 64) and the decoder channels were (64, 32, 16, 8).
 
 \begin{table}[H]
     \centering
@@ -707,11 +707,11 @@ are computed from the parameters of the function. Originally, the encoder channe
 
 \end{tikzpicture}%
 }
-\caption{UNet network diagram}
+\caption{U-Net network diagram.}
 \label{fig:unet-dia}
 \end{figure}
 
-Figure \ref{fig:unet-dia} illustrates the procedure followed by the UNet network 
+Figure~\ref{fig:unet-dia} illustrates the procedure followed by the U-Net network.
 The following block of code shows the implementation of the forward pass for this network. 
 Here we can observe the skip connection mechanism, where features from the encoder are concatenated with the upsampled features in the decoder. Also, it is important to note that, to get one channel at the end, a single last convolution is implemented.
 
@@ -741,7 +741,7 @@ Here we can observe the skip connection mechanism, where features from the encod
 \subsection{Training setup and evaluation}
 \label{sec:setup}
 The hardware used for training was the Ensimag GPU cluster (srun, 1 GPU shard, 8 CPUs).
-To train this model, we used the following setup:
+To train these models, we used the following setup:
 \begin{table}[H]
     \centering
     \begin{tabular}{ll}
@@ -804,7 +804,7 @@ value will decrease, allowing the model to take smaller steps.
 \clearpage
 \section{Results and Discussion}
 In this section, we present the results obtained for each network. We ran a total of 3 seeds for each configuration
-of HourGlass and U-Net network. Also, the latent size of each one was stored in a text document called \texttt{latent\_size\_\{network name\}.txt}.
+of the HourGlass and U-Net networks. Also, the latent size of each one was stored in a text document called \texttt{latent\_size\_\{network name\}.txt}.
 
 \subsection{Simple Convolution}
 \label{sec:simpleconv_results}
@@ -820,7 +820,7 @@ It was trained with a single seed and the same configuration as the other networ
     \label{fig:simpleconvplot}
 \end{figure}
 
-From Figure~\ref{fig:simpleconvplot} we can see that the training loss decreases steadily, and the validation reaches its minimum at epoch 6.
+From Figure~\ref{fig:simpleconvplot} we can see that the training loss decreases steadily, and the validation loss reaches its minimum at epoch 6.
 After that, the validation loss never decreases again and oscillates between 0.20 and 0.22 until the end of the training.
 The scheduler decreased the learning rate 5 times without any improvement. The training converged, but to a worse minimum than the other networks.
 Its final training loss (0.090) is also higher than that of HourGlass (32,3) (about 0.069), which indicates underfitting rather than overfitting.
@@ -882,7 +882,7 @@ The difference is concentrated in video 00233 (0.51 vs.\ 0.75 for HourGlass).
 
 In the example of Figure~\ref{fig:simpleconv_example}, the person is wearing a white shirt in front
 of white kitchen furniture. SimpleConv fails to segment the lower part of the torso, which it confuses
-with the furniture. HourGlass (32,3) fails as well, but at least it preserves better the silhouette of the person.
+with the furniture. HourGlass (32,3) fails as well, but at least it better preserves the silhouette of the person.
 With 4 times fewer parameters, SimpleConv seems unable to segment by the shape of the person, and relies more on colour and texture.
 It is the same problem that motivated the incorporation of data augmentation (see Section~\ref{sec:augmentation}).
 
@@ -1118,17 +1118,17 @@ To summarize, a deeper latent representation does not always contribute to bette
 Skip connections in U-Net help to recover spatial details lost in the bottleneck, which may make it less sensitive to the latent representation size.
 \subsection{Qualitative results and failure cases}
 \label{sec:quali}
-Figure \ref{fig:qualitative1} shows the predicted masks from HourGlass and U-Net. In this video, the person
-is wearing black clothes and is in front of a white wall. This is the reason why the networks could segment almost 
-perfectly her silhouette. For HourGlass, we can observe that the contour is smooth, whereas the one produced
-by the U-Net network preserves better some edges. As we said earlier, the skip connections help the network to
+Figure~\ref{fig:qualitative1} shows the predicted masks from HourGlass and U-Net. In this video, the person
+is wearing black clothes and is in front of a white wall. This is the reason why the networks could segment her silhouette almost 
+perfectly. For HourGlass, we can observe that the contour is smooth, whereas the one produced
+by the U-Net network better preserves some edges. As we said earlier, the skip connections help the network to
 keep this kind of features of the image, but this property may also be counterproductive. 
 
-Figure \ref{fig:qualitative2} presents the predicted masks from both networks, but for a different frame of another video. 
+Figure~\ref{fig:qualitative2} presents the predicted masks from both networks, but for a different frame of another video. 
 In contrast with the previous frame, this one presents a woman in front of a sliding door. This person is wearing 
 clothes of similar color to the background, making it difficult to extract her silhouette. HourGlass can perform a better
-job, getting a smooth pose; on the other hand, since U-Net is influenced by the features preserved in the skip connections
-the borders can get confused with the woman silhouette. We can see that the border of the sliding door is drawn in the predicted
+job, getting a smooth pose; on the other hand, since U-Net is influenced by the features preserved in the skip connections,
+the borders can get confused with the woman's silhouette. We can see that the border of the sliding door is drawn in the predicted
 mask.
 
 \begin{figure}[H]
@@ -1185,7 +1185,7 @@ Figure~\ref{fig:leakage_curves} shows the convergence of the training and test l
 \end{figure}
 (a) With the split by frames, train and test loss descend together and end up almost equal: 0.048 and 0.057.
 
-(b) With the split by videos, the train loss descends smoothly, but the test loss remains much higher (0.23-0.29 across the three seeds), Table~\ref{tab:leakage_results}.
+(b) With the split by videos, the train loss descends smoothly, but the test loss remains much higher (0.23--0.29 across the three seeds; Table~\ref{tab:leakage_results}).
 
 \begin{table}[H]
      \centering
@@ -1205,12 +1205,12 @@ Figure~\ref{fig:leakage_curves} shows the convergence of the training and test l
 It is clearly seen that the frame-level split leads to a test loss that closely follows the training loss, indicating
 that the model is evaluated on data very similar to what it has already seen.
 On the other hand, the video-level split shows us a significant gap between the training and test loss, which is what one would expect when evaluating on unseen data.
-The loss gap between both splits shows us that the generalizing to people and videos not seen during training is significantly more difficult than what the frame-level split suggested.
+The loss gap between both splits shows that generalizing to people and videos not seen during training is significantly more difficult than what the frame-level split suggested.
 
 \textbf{Limitations:} The configurations are not identical: the video-level split uses batch normalization, data augmentation, 30 epochs and a learning rate scheduler, 
 while the frame-level split does not. Therefore, we compare the gap rather than the absolute values.
 
-All the remaining resylts are obtained with the video-level split, which is the appropiate way to evaluate the model's generalization capabilities.
+All the remaining results are obtained with the video-level split, which is the appropriate way to evaluate the model's generalization capabilities.
 \subsection{Effect of Batch Normalization}
 \label{sec:bn_results}
 
@@ -1246,7 +1246,7 @@ Table~\ref{tab:bn_results} summarizes the results.
 \end{figure}
 
 As shown in Figure~\ref{fig:bn_curves}, \textbf{without BN}, the network either learns poorly or fails to learn at all, which suggests vanishing gradients or dying ReLU.
-While \textbf{with BN}, both configurations train properly: the training loss starts much lower (0.25--0.36 vs 0.63--0.68) and the test loss 
+In contrast, \textbf{with BN}, both configurations train properly: the training loss starts much lower (0.25--0.36 vs.\ 0.63--0.68) and the test loss 
 drops from 0.74 to 0.23. 
 
 These results also suggest that BN is needed to train with data augmentation, 
@@ -1285,7 +1285,7 @@ learning rate of $10^{-3}$ (see Section~\ref{sec:setup}).
     \label{fig:aug_curves}
 \end{figure}
 
-From Table~\ref{tab:aug_results}, the average IoU barely changes (0.782 vs 0.781). The augmentation
+From Table~\ref{tab:aug_results}, the average IoU barely changes (0.782 vs.\ 0.781). The augmentation
 does not improve the average performance, but it redistributes the error (Table~\ref{tab:aug_videos}): it improves the most challenging video (00029, with +0.10),
 while it worsens another (00157, with $-0.14$).
 The performance is more homogeneous across videos, as the standard deviation of IoU across test images decreases from 0.169 to 0.128.
@@ -1322,7 +1322,7 @@ We kept data augmentation in the main experiments, since it reduces the overfitt
 Since each configuration was trained only once, these results should be taken as qualitative.
 
 \section{Conclusions}
-In this practical work, we implemented a HourGlass network and a U-Net and compared
+In this practical work, we implemented an HourGlass network and a U-Net and compared
 them on a person-segmentation task with three sizes and three seeds each. U-Net
 reached a lower training and validation loss, and its training loss decreased
 faster in the first epochs (Section~\ref{sec:main_results}). However, its test IoU
@@ -1344,6 +1344,32 @@ cause the network to fail, like video 00029 (Section~\ref{sec:quali}).
 These conclusions are limited by the small number of seeds and by the test set,
 which contains only five videos. More videos, or more seeds, would be needed to
 confirm the differences between the models.
+
+\subsection{Future work}
+One of the main limitations of this work is the small size of the dataset. Therefore,
+the model could benefit from a pretrained encoder, such as a ResNet trained on a larger
+dataset like ImageNet. This could allow the model to learn more general features and
+improve its performance on the segmentation task. In that case, the input images would
+have to be normalized with the mean and standard deviation of ImageNet during preprocessing.
+
+For more robust results, each configuration could be evaluated with a video-level $k$-fold
+cross-validation (\texttt{GroupKFold}). Each video would be used once as test data, so the
+results would not depend on only five test videos.
+
+We trained with the binary cross-entropy loss, but evaluated with IoU and Dice. A loss
+function more aligned with these metrics, such as BCE + Dice loss, could be used instead,
+since the Dice loss is a differentiable approximation of the Dice coefficient that the model
+can optimize directly.
+
+Finally, a Variational Autoencoder (VAE) could be used as a shape prior for the person's
+silhouette. The VAE would be trained only on the ground-truth masks, with the goal of
+reconstructing them, so that it learns what a plausible human silhouette looks like.
+At test time, the mask predicted by the segmentation network would be passed through the
+VAE, which would return the closest plausible silhouette and remove unrealistic artifacts.
+This could be particularly useful when the network includes parts of the background in
+the mask, such as the frame of the sliding door in video 00029 (Figure~\ref{fig:qualitative2}).
+However, since VAE reconstructions tend to be blurry, the corrected masks may lose some
+detail at the edges.
 
 \begin{thebibliography}{9}
 \bibitem{ronneberger2015unet}
