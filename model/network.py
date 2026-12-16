@@ -1,5 +1,4 @@
 # import the necessary packages
-from sympy.solvers.diophantine.diophantine import length
 from . import config
 from torch.nn import ConvTranspose2d
 from torch.nn import Conv2d

@@ -7,6 +7,7 @@
 \usepackage{caption}
 \usepackage{amsmath}
 \usepackage{float}
+\usepackage{subcaption}
 \usepackage{array}
 
 % CODE SETTIGNS %
@@ -49,16 +50,20 @@
 \maketitle
 
 \section{Introduction}
-In this practice, we implemented two architectures for image segmentation: HourGlass and U-Net.
+In this practical work, we implemented, from the given template, two architectures for image segmentation: HourGlass and U-Net. The goal was to compare
+their performance on a dataset of TikTok dance videos, and to analyze the impact of the skip connections on U-Net's performance compared to HourGlass.
+The main task was to segment the silhouette of each 
+person in the video, separating them from their respective background. Since there are few videos in the dataset, we implemented 
+an extra step of data augmentation to increase the variety of images and masks, which helps the model generalize better to unseen data. Also, a 
+video-level split was performed to avoid data leakage, and a learning rate scheduler was implemented to improve the training process. We ran a total of 18 experiments (2 networks
+$\times$ 3 seeds $\times$ 3 configurations) to compare the real differences between both architectures, and to analyze the changes in performance when the number of features and the depth are modified.
 
 \section{Dataset}
 \label{sec:dataset}
-% Breve intro: de dónde vienen los datos (secuencias de baile de TikTok) y qué tarea es
-% (segmentación binaria persona / fondo).
 Before defining our architectures, first we need to describe the chosen dataset for the segmentation task.
  The dataset is derived from TikTok dance sequences, and the task is to perform binary segmentation, distinguishing the background from the main actor.
 \subsection{Description}
-The dataset consists of a set of RBG images with their corresponding ground-truth mask. The resolution of each image is 76x136 (width x height), meaning that
+The dataset consists of a set of RGB images with their corresponding ground-truth mask. The resolution of each image is 76x136 (width x height), meaning that
 they are tall and narrow, which corresponds to the format of TikTok videos.
  The following table lists the main characteristics
 of the images and the videos. 
@@ -93,7 +98,6 @@ From table \ref{tab:dataset_stats} we can notice that theres little variaty for 
 only 33 videos, this can lead to an overfit training. Also, the videos are unequal, because there is a 690-frame video; there is a huge difference
 between the maximum number of frames and the minimum one. 
 
-% - Características: un solo sujeto por imagen, fondos variados, poses, etc.
 Each image has only one person on it, with a different pose and background, as it is illustrated in figure \ref{fig:dataset_examples}.
 
 \begin{figure}[H]
@@ -104,17 +108,22 @@ Each image has only one person on it, with a different pose and background, as i
 \end{figure}
 
 \subsection{Preprocessing}
-% - Redimensionado a 128x128 (INPUT_IMAGE_HEIGHT/WIDTH en config.py).
-% - Conversión a tensor (valores en [0,1]).
-% - Máscaras: 1 canal (NUM_CLASSES = 1), umbral 0.5 en la predicción.
-% - Data augmentation: ver subsección Data augmentation (solo en train).
+All images and masks go through the same preprocessing before entering
+the network. Each image is read with OpenCV and converted from BGR to RGB, and its mask
+is read as a single-channel greyscale image. Both are resized to $128\times128$ pixels and
+converted to tensors, which scales their values to $[0,1]$. No further normalization is
+applied. Since the original frames are $76\times136$, the resizing changes the aspect
+ratio, so people appear wider than in the original images.
+
+The masks have a single channel, since the task has one class (person vs.\ background).
+They are not binarized before training: the resizing uses bilinear interpolation, which
+averages neighbouring pixels and therefore leaves intermediate grey values at the edges
+of the person. The masks are only binarized at evaluation time (see Section~\ref{sec:setup}).
+
+This preprocessing is applied to the training, validation and test sets. Data augmentation
+is applied afterwards and only to the training set (see Section~\ref{sec:augmentation}).
 
 \subsection{Train/test split}
-% - Split original del template: 85% train / 15% test, train_test_split frame a frame, random_state = 42.
-% - Problema de esta división -> data leakage (siguiente apartado).
-% - Split final usado: por vídeo. Resultados comparados en la Sección~\ref{sec:leakage_results}.
-% - Conjunto de validación: 15% de los vídeos restantes (VAL_SPLIT), también por vídeo.
-%   Nº de imágenes/vídeos de train/val/test: sale en el log ([INFO] found ...).
 The dataset was originally split into 85\% for training and 15\% for testing,
 assigning frames randomly to each set with a random state of 42. This split does
 not guarantee that frames from the same video are not present in both sets,
@@ -122,17 +131,6 @@ which can lead to data leakage, as discussed below.
 
 \subsubsection{Data leakage in the frame-level split}
 \label{sec:leakage}
-% Breve explicación de qué es data leakage.
-% - El template hace train_test_split frame a frame.
-% - Las imágenes son frames consecutivos de vídeos (nombre: video_frame.png),
-%   casi idénticos entre sí (misma persona, ropa, fondo, pose parecida).
-% - Datos medidos en test_data.csv del split antiguo:
-%     * 1205 imágenes de test, de 33 vídeos distintos (6-97 frames por vídeo, mediana 36).
-%     * Los frames de test están repartidos por todo el vídeo.
-%     * Separación mediana entre frames de test consecutivos: 5 frames; 71% <= 7 frames.
-%     * Como test es solo el 15%, los frames intermedios están muy probablemente en train.
-% - Consecuencia: el test mide interpolación dentro de vídeos ya vistos, no
-%   generalización a vídeos nuevos -> métricas optimistas.
 Data leakage occurs when information from the test set is somehow present in the training set, leading to overly optimistic performance estimates. It is similar to a student who has studied with almost the exact same questions that will appear in the exam.
 
 Videos are sequences of frames, and consecutive frames are almost identical: the background, the person, their clothes and their pose barely change. Therefore, the original random split, performed with \texttt{train\_test\_split}, was very likely to assign frames from the same video to both the training and test sets.
@@ -161,28 +159,8 @@ As shown in Table~\ref{tab:leakage_split}, the 1205 test images of the old split
 
 As frames of the same video appear in both sets, the test set does not measure generalization to unseen videos, but rather interpolation within videos already seen during training. The impact on the metrics is quantified in Section~\ref{sec:leakage_results}.
 
-
 \subsubsection{Video-level split}
-% - GroupShuffleSplit (scikit-learn), grupo = ID del vídeo.
-% - Todos los frames de un vídeo van o a train o a test, nunca a ambos.
-% - El % de test ya no es exactamente 15% (los vídeos tienen distinta longitud).
 
-% Tabla comparando los dos splits
-% \begin{table}[h]
-%     \centering
-%     \begin{tabular}{lcc}
-%         \toprule
-%         & Frame-level split & Video-level split \\
-%         \midrule
-%         Train images  & $\approx$ 6825 & ... \\
-%         Test images   & 1205 & ... \\
-%         Test videos   & 33 & ... \\
-%         Test fraction & 15\% & ... \\
-%         \bottomrule
-%     \end{tabular}
-%     \caption{Comparison of the two data splits.}
-%     \label{tab:splits}
-% \end{table}
 Therefore, the final split used in our experiments was performed at the video
 level, using scikit-learn's \texttt{GroupShuffleSplit} with the video ID as the
 group (see results in Section~\ref{sec:leakage_results}). All frames of a video are assigned to either the training or test set, never to both.
@@ -207,7 +185,6 @@ videos for testing results in more than 20\% of the frames being in the test set
              in the video-level split.}
     \label{tab:split_distribution}
 \end{table}
-
 
 From the 28 training videos, 15\% were randomly selected again with GroupShuffleSplit to create a validation set. This allowed us to pick the best model based on the validation loss, avoiding overfitting, while keeping the test unseen until the final evaluation.
 \begin{table}[h]
@@ -235,7 +212,7 @@ We decided to do this since we noticed that the predicted masks were poor in the
 By analyzing the obtained masks, we noticed
 that the model tended to segment by color or texture instead of the person's shape; this was a consecuence of having few variaty of images from the video. 
 
-The table \ref{tab:augmentation} lists the types of geometric transofrmation and photometric transformations applied to the training set, along with their parameters and purpose.
+The table \ref{tab:augmentation} lists the types of geometric transformations and photometric transformations applied to the training set, along with their parameters and purpose.
 \begin{table}[H]
     \centering
     \small
@@ -264,28 +241,10 @@ The table \ref{tab:augmentation} lists the types of geometric transofrmation and
     \label{tab:augmentation}
 \end{table}
 
-
 \section{Methodology}
 To implement these two algorithms, we modified the given template. First, the simple convolution was coded, followed by HourGlass architecture, and finally U-Net. In this section, we describe the methodology followed for each architecture. 
 
 \subsection{Batch Normalization}
-% - El Block es común a los tres modelos (encoder, bottleneck y decoder).
-% - Versión original: conv -> ReLU -> conv.
-% - Versión final: conv -> BN -> ReLU -> conv -> BN -> ReLU (como la U-Net original).
-% - Motivación: varios entrenamientos se quedaban "muertos" (loss plana ~0.65-0.68):
-%     * HourGlass (64,4) y (128,4): nunca aprendieron.
-%     * U-Net (64,4) antiguo: explotó en la época 2 (train loss 186) y se quedó plano.
-%     * U-Net (64,4) con augmentation: plano desde la época 0 (0.676).
-%   -> la red predice lo mismo para todos los píxeles; ReLUs muertas, gradiente 0.
-% - Cómo funciona BN (breve):
-%     * Por canal, normaliza con media y varianza del batch -> media 0, var 1.
-%     * Reescala con gamma y beta aprendidos.
-%     * En eval usa medias móviles (model.train() / model.eval()).
-% - Por qué ayuda: activaciones centradas -> las ReLU no mueren todas a la vez,
-%   gradientes más estables, aguanta mejor lr = 1e-3.
-% - La última conv 1x1 (last_conv) no lleva BN ni ReLU: devuelve logits para BCEWithLogitsLoss.
-% - BN tampoco en las ConvTranspose2d (ya viene un Block justo después).
-% - Batch size 16 -> suficiente para que las estadísticas del batch sean razonables.
 
 \label{sec:batchnorm}
 All three architectures are built from the same basic block, which is used in
@@ -319,6 +278,7 @@ convolutions of the decoder, since each of them is directly followed by a block
 that already includes BN.
 
 \subsection{Simple Convolution}
+\label{sec:simpleconv}
 This is the simplest architecture; the other ones are built from it. 
 First, the encoder and decoder channels are defined. The first encoder channel corresponds to an RGB image (3); the following ones are powers of 2. Then, we prepare the pooling and the upconvolution blocks.
 
@@ -342,7 +302,6 @@ The following table describes the parameters used to build this architecture.
         \bottomrule
     \end{tabular}
 \end{table}
-
 
 \begin{lstlisting}[language=Python, caption={Forward pass implementation of the Simple Convolution}, label={lst:forward_pass}]
 def forward(self, x):
@@ -446,7 +405,6 @@ The following diagram illustrates the steps the forward function takes for the a
 \caption{Diagram of the Simple Convolution architecture, showing the encoder and decoder paths, along with the latent bottleneck.}
 \label{fig:simpleconv-dia}
 \end{figure}
-
 
 \subsection{HourGlass}
 
@@ -575,7 +533,6 @@ In the following diagram, we illustrate the HourGlass architecture with $F=64$ a
 \label{fig:hourglass-dia}
 \end{figure}
 
-
 \begin{lstlisting}[language=Python, caption={Forward pass implementation of the HourGlass network}, label={lst:f_hourglass}]
 def forward(self, x):
     # encoder: each block is followed by a 2x2 max pooling
@@ -626,7 +583,7 @@ since in all of our configurations, when we increase the depth of the encoder, w
 \subsection{U-Net}
 U-Net architecture is similar to the previous ones. The main difference here is that it has \textit{skip connections}. 
 This connections concatenate the feature maps from the encoder to the corresponding layer on the decoder feature map path. This methodology is useful for recovering fine spatial details. 
-Table \ref{tab:unet_architecture} lists the hyperparameters used for this architecture Similar to the previous ones, the base feature count, the encoder depth, encoder channels, the bottleneck block and the decoder channels
+Table \ref{tab:unet_architecture} lists the hyperparameters used for this architecture. Similar to the previous ones, the base feature count, the encoder depth, encoder channels, the bottleneck block and the decoder channels
 are computed from the parameters of the function. Originally, the encoder channels was (3, 16, 32, 64) and decoder channel was (64, 32, 16, 8).
 
 \begin{table}[H]
@@ -758,7 +715,6 @@ Figure \ref{fig:unet-dia} illustrates the procedure followed by the UNet network
 The following block of code shows the implementation of the forward pass for this network. 
 Here we can observe the skip connection mechanism, where features from the encoder are concatenated with the upsampled features in the decoder. Also, it is important to note that, to get one channel at the end, a single last convolution is implemented.
 
-
 \begin{lstlisting}[language=Python, caption={Forward pass implementation of the UNet network}, label={lst:f_unet}]
         def forward(self, x):
             skip_connections = []  # these will be concatenated
@@ -781,8 +737,6 @@ Here we can observe the skip connection mechanism, where features from the encod
             x = self.last_conv(x)
             return x
 \end{lstlisting}
-
-
 
 \subsection{Training setup and evaluation}
 \label{sec:setup}
@@ -807,13 +761,6 @@ To train this model, we used the following setup:
     \caption{Training setup, identical for HourGlass and U-Net.}
     \label{tab:training_setup}
 \end{table}
-% Entrenamiento:
-% - Pérdida: BCEWithLogitsLoss (sigmoide + binary cross-entropy, salida = logits).
-% - Optimizador: Adam, lr inicial = 1e-3 (INIT_LR), 30 épocas (NUM_EPOCHS), batch size 16.
-% - Scheduler ReduceLROnPlateau sobre la val loss (Sección~\ref{sec:scheduler}).
-% - OJO: los experimentos de ablación (data leakage, BN, data augmentation) se hicieron
-%   con el setup anterior: 20 épocas y lr fijo. Solo la comparación principal
-%   (HourGlass vs U-Net, run_exp.py) usa 30 épocas + scheduler. No mezclar números.
 
 To select the best model, we saved the one with the lowest validation loss; the test loss
 is never used for model selection. 
@@ -828,9 +775,6 @@ where $F$ is the base number of features and $D$ is the encoder depth (see Table
 Note that this setup applies to the main comparison between HourGlass and U-Net. The ablation
 studies on data leakage, Batch Normalization and data augmentation (Sections~\ref{sec:leakage_results},
 \ref{sec:bn_results} and~\ref{sec:aug_results}) were run earlier, with 20 epochs and a constant learning rate.
-% Configuraciones (run_exp.py), pares HourGlass / U-Net con mismos (features, depth):
-% - (32, 3), (64, 4), (128, 5).
-
 
 We evaluate the models on the whole test set with two overlap metrics: the
 Intersection over Union (IoU) and the Dice coefficient. For each test image, the
@@ -845,37 +789,106 @@ the edges of the masks. The metrics are then
 where $|\cdot|$ is the number of pixels. Both range from 0 (no overlap) to 1
 (perfect segmentation). They are computed per image and then averaged. Because
 the test set contains only five videos, we also report the mean per video.
-% - También desglose por vídeo (test_metrics.txt) porque el test tiene solo 5 vídeos.
-% - Visualización: 10 imágenes de test fijas (np.random.seed(42)) -> mismas imágenes para todos los modelos.
 
+The number of parameters reported in the tables is the number of trainable parameters,
+counted as \texttt{sum(p.numel() for p in model.parameters())}.
 
 \subsubsection{Learning rate scheduler}
 \label{sec:scheduler}
 We used a learning rate scheduler to improve the convergence of the models. The scheduler used is \texttt{ReduceLROnPlateau} from \texttt{torch.optim.lr\_scheduler} (\texttt{mode='min'}, \texttt{factor=0.5}, \texttt{patience=3}),
 which reduces the learning rate by a factor of 0.5 if the validation loss does not improve for 3 consecutive epochs. This allows an adaptive training process.
-% - Val/test loss muy ruidosas de una época a otra (±0.03-0.05).
-% - Pico en la época 17 de U-Net (64,4) aug seed 42: test loss 1.40.
-% - Con augmentation la mejor época era la última (19) -> faltaban épocas.
-% Qué se hace:
-% - torch.optim.lr_scheduler.ReduceLROnPlateau(mode='min', factor=0.5, patience=3),
-%   paso después de cada época con la val loss (nunca con la test loss).
-% - Si la val loss no mejora durante 3 épocas, el lr se divide por 2.
-% - NUM_EPOCHS: 20 -> 30. El lr de cada época se guarda en training_history (columna lr).
-% Qué esperar / comentar:
 
 At first, the learning rate value is high so the model can progress rapidly. As the training progresses, the
 value will decrease, allowing the model to take smaller steps.
-% - Al principio lr alto -> progreso rápido; al final lr bajo -> pasos pequeños,
-%   curvas más suaves y menos picos.
-% - Mirar en la columna lr cuándo baja y si coincide con mejoras de val.
 
-% \clearpage: places any pending Methodology figure (diagrams) before the results
 \clearpage
 \section{Results and Discussion}
 In this section, we present the results obtained for each network. We ran a total of 3 seeds for each configuration
 of HourGlass and U-Net network. Also, the latent size of each one was stored in a text document called \texttt{latent\_size\_\{network name\}.txt}.
 
 \subsection{Simple Convolution}
+\label{sec:simpleconv_results}
+
+SimpleConv is the network given by the template: fixed number of channels (16, 32, 64) and 3 encoder blocks. See Section~\ref{sec:simpleconv}.
+It was trained with a single seed and the same configuration as the other networks (BN, data augmentation, 30 epochs, scheduler).
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.6\textwidth]{output_SimpleConv_64_4_aug_seed1/convergence_plot.png}
+    \caption{SimpleConv training, validation and test losses (one run, seed 1).
+             The dashed line marks the epoch with the lowest validation loss.}
+    \label{fig:simpleconvplot}
+\end{figure}
+
+From Figure~\ref{fig:simpleconvplot} we can see that the training loss decreases steadily, and the validation reaches its minimum at epoch 6.
+After that, the validation loss never decreases again and oscillates between 0.20 and 0.22 until the end of the training.
+The scheduler decreased the learning rate 5 times without any improvement. The training converged, but to a worse minimum than the other networks.
+Its final training loss (0.090) is also higher than that of HourGlass (32,3) (about 0.069), which indicates underfitting rather than overfitting.
+
+\begin{table}[H]
+    \centering
+    \small
+    \begin{tabular}{lccc}
+        \toprule
+        & SimpleConv & HourGlass $(32,3)$ & U-Net $(32,3)$ \\
+        & (1 seed) & (3 seeds) & (3 seeds) \\
+        \midrule
+        Parameters            & 0.11\,M & 0.43\,M & 0.82\,M \\
+        Latent representation & $64\times16\times16$ & $128\times16\times16$ & $128\times16\times16$ \\
+        IoU                   & $0.640$ & $0.719\pm0.022$ & $0.743\pm0.020$ \\
+        Dice                  & $0.758$ & $0.824\pm0.018$ & $0.843\pm0.014$ \\
+        \midrule
+        \multicolumn{4}{l}{\textit{IoU per test video}} \\
+        00029 (507 frames) & $0.41$ & $0.51$ & $0.56$ \\
+        00079 (323 frames) & $0.91$ & $0.92$ & $0.92$ \\
+        00089 (52 frames)  & $0.96$ & $0.96$ & $0.97$ \\
+        00157 (350 frames) & $0.83$ & $0.76$ & $0.79$ \\
+        00233 (402 frames) & $0.51$ & $0.75$ & $0.76$ \\
+        \bottomrule
+    \end{tabular}
+    \caption{Test results of SimpleConv compared with the smallest HourGlass and U-Net
+             configurations. For HourGlass and U-Net, mean (and standard deviation)
+             over 3 seeds; per-video values are means over the seeds.}
+    \label{tab:simpleconv_results}
+\end{table}
+
+We compare the performance of SimpleConv with HourGlass (32,3) and U-Net (32,3), 
+which are the smallest configurations of each type and the fairest comparisons. 
+Table~\ref{tab:simpleconv_results} shows the low performance of SimpleConv in the metrics IoU and Dice.
+Its IoU (0.640) is 0.08--0.10 lower than HourGlass and U-Net, and even lower than the worst seed of HourGlass (0.688).
+The video-level IoU shows us that SimpleConv follows the same trend as the other networks: it performs well 
+on easy videos (00079, 00089) and poorly on challenging ones (00029, 00233).
+The difference is concentrated in video 00233 (0.51 vs.\ 0.75 for HourGlass).
+
+\begin{figure}[H]
+    \centering
+    \begin{minipage}{0.48\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{output_SimpleConv_64_4_aug_seed1/predict_plot_00233_0129.png}
+        \\ (a) SimpleConv
+    \end{minipage}
+    \hfill
+    \begin{minipage}{0.48\textwidth}
+        \centering
+        \includegraphics[width=\linewidth]{output_HourGlass_32_3_aug_seed1/predict_plot_00233_0129.png}
+        \\ (b) HourGlass $(32,3)$
+    \end{minipage}
+    \caption{Prediction for frame \texttt{00233\_0129} (white shirt in front of white
+             kitchen furniture) with (a) SimpleConv and (b) HourGlass $(32,3)$, seed 1.
+             Each panel shows the image, the ground-truth mask, the predicted mask and
+             the predicted probability.}
+    \label{fig:simpleconv_example}
+\end{figure}
+
+In the example of Figure~\ref{fig:simpleconv_example}, the person is wearing a white shirt in front
+of white kitchen furniture. SimpleConv fails to segment the lower part of the torso, which it confuses
+with the furniture. HourGlass (32,3) fails as well, but at least it preserves better the silhouette of the person.
+With 4 times fewer parameters, SimpleConv seems unable to segment by the shape of the person, and relies more on colour and texture.
+It is the same problem that motivated the incorporation of data augmentation (see Section~\ref{sec:augmentation}).
+
+SimpleConv serves as a starting point and shows that more capacity is needed. This justifies the use of more complex
+architectures such as HourGlass and U-Net.
+
 \subsection{HourGlass}
 \label{sec:hourglass_results}
 
@@ -943,9 +956,6 @@ In all cases, the training loss decreases steadily, while the validation and tes
 In summary, the best HourGlass configuration is (64, 4), which has a good trade-off between number of parameters and performance.
 
 \subsection{U-Net}
-% (Estas tres subsecciones por modelo pueden quedar redundantes con
-%  "HourGlass vs U-Net": decidir si se fusionan o se eliminan.
-%  SimpleConv ya no está en run_exp.py.)
 \label{sec:unet_results}
 We trained U-Net with three combinations of base features and depth, each with
 three seeds. Figure~\ref{fig:unetplot} shows the training, validation and test
@@ -961,7 +971,6 @@ Increasing the size from $(32,3)$ to $(64,4)$ improves the mean IoU from 0.743
 to 0.799. A further increase to $(128,5)$ brings no gain (0.789), despite using
 16 times more parameters. A possible explanation is that the training set, with
 only 23 videos, has too little variety to benefit from a larger model. Therefore, we consider $(64,4)$ the best trade-off.
-
 
 \begin{figure}[H]
     \centering
@@ -979,9 +988,9 @@ only 23 videos, has too little variety to benefit from a larger model. Therefore
         \toprule
         (features, depth) & Bottleneck & Parameters & IoU & Dice \\
         \midrule
-        $(32,3)$  & $128\times16\times16$ & 0.8\,M  & $0.743\pm0.020$ & $0.843\pm0.014$ \\
-        $(64,4)$  & $512\times8\times8$   & 13.2\,M & $0.799\pm0.024$ & $0.879\pm0.018$ \\
-        $(128,5)$ & $2048\times4\times4$  & 212\,M  & $0.789\pm0.023$ & $0.871\pm0.018$ \\
+        $(32,3)$  & $128\times16\times16$ & 0.82\,M   & $0.743\pm0.020$ & $0.843\pm0.014$ \\
+        $(64,4)$  & $512\times8\times8$   & 13.24\,M  & $0.799\pm0.024$ & $0.879\pm0.018$ \\
+        $(128,5)$ & $2048\times4\times4$  & 212.36\,M & $0.789\pm0.023$ & $0.871\pm0.018$ \\
         \bottomrule
     \end{tabular}
     \caption{U-Net test results (mean $\pm$ standard deviation over 3 seeds).}
@@ -990,45 +999,79 @@ only 23 videos, has too little variety to benefit from a larger model. Therefore
 
 \subsection{HourGlass vs U-Net}
 \label{sec:main_results}
-% Tabla principal (de logs/summary.txt): IoU y Dice, media +- std sobre 3 seeds.
-% \begin{table}[h]
-%     \centering
-%     \begin{tabular}{lcccc}
-%         \toprule
-%         Model & (features, depth) & \# params & IoU & Dice \\
-%         \midrule
-%         HourGlass & (32, 3)  & 0.7M  & ... $\pm$ ... & ... $\pm$ ... \\
-%         U-Net     & (32, 3)  & 0.8M  & ... $\pm$ ... & ... $\pm$ ... \\
-%         HourGlass & (64, 4)  & 11.7M & ... $\pm$ ... & ... $\pm$ ... \\
-%         U-Net     & (64, 4)  & 13.2M & ... $\pm$ ... & ... $\pm$ ... \\
-%         HourGlass & (128, 5) & 187M  & ... $\pm$ ... & ... $\pm$ ... \\
-%         U-Net     & (128, 5) & 212M  & ... $\pm$ ... & ... $\pm$ ... \\
-%         \bottomrule
-%     \end{tabular}
-%     \caption{Test IoU and Dice (mean $\pm$ std over 3 seeds), with BN and data augmentation.}
-%     \label{tab:main_results}
-% \end{table}
-% (nº de parámetros estimados; mejor sacarlos con sum(p.numel() for p in model.parameters()))
-%
-% Discusión:
-% - ¿U-Net supera a HourGlass en todas las configuraciones? ¿Por cuánto?
-% - Papel de las skip connections: recuperan detalle espacial perdido en el pooling
-%   -> bordes más precisos.
-% - ¿Más grande = mejor? (128,5) tiene ~200M parámetros para ~5200 imágenes -> ¿sobreajuste?
-% - Variabilidad entre seeds: ¿es pequeña frente a la diferencia entre modelos?
-%   (responde a "¿tuvimos suerte con la inicialización?")
-% - Opcional: tiempo de entrenamiento por época de cada configuración.
-% - Opcional: curvas de convergencia de una seed de cada modelo.
+This section compares HourGlass and U-Net directly for the three chosen configurations.
+In Table~\ref{tab:main_results} we can see a summary of the results, and in Table~\ref{tab:main_videos} we can see the IoU per video for the best configuration $(64,4)$.
+\begin{table}[H]
+    \centering
+    \small
+    \begin{tabular}{llccc}
+        \toprule
+        Model & (features, depth) & Parameters & IoU & Dice \\
+        \midrule
+        HourGlass & $(32,3)$  & 0.43\,M   & $0.719\pm0.022$ & $0.824\pm0.018$ \\
+        U-Net     & $(32,3)$  & 0.82\,M   & $0.743\pm0.020$ & $0.843\pm0.014$ \\
+        \midrule
+        HourGlass & $(64,4)$  & 6.96\,M   & $\mathbf{0.827\pm0.025}$ & $\mathbf{0.901\pm0.016}$ \\
+        U-Net     & $(64,4)$  & 13.24\,M  & $0.799\pm0.024$ & $0.879\pm0.018$ \\
+        \midrule
+        HourGlass & $(128,5)$ & 111.71\,M & $0.787\pm0.013$ & $0.872\pm0.008$ \\
+        U-Net     & $(128,5)$ & 212.36\,M & $0.789\pm0.023$ & $0.871\pm0.018$ \\
+        \bottomrule
+    \end{tabular}
+    \caption{Test IoU and Dice of HourGlass and U-Net (mean $\pm$ standard deviation
+             over 3 seeds; BN, data augmentation, 30 epochs with learning rate scheduler).}
+    \label{tab:main_results}
+\end{table}
+The training loss of U-Net decreases faster than that of HourGlass in the first epochs, and reaches lower values
+for all configurations and seeds (see Figures~\ref{fig:hourglassplot} and~\ref{fig:unetplot}).
+At epoch 5, the training loss is 0.108--0.132 for U-Net and 0.122--0.177 for HourGlass, and at the end of the training
+it is 0.051--0.056 for U-Net and 0.059--0.070 for HourGlass. U-Net also reaches a lower minimum validation loss
+(0.100--0.133 vs.\ 0.120--0.167).
+This is consistent with the hypothesis that skip connections bring back spatial information to the decoder,
+which eases the optimization.
+
+On the test set there is no clear winner, as the differences in the IoU metric for U-Net and HourGlass are:
+\begin{itemize}
+    \item $(32,3)$: U-Net is better by 0.024.
+    \item $(64,4)$: HourGlass is better by 0.028.
+    \item $(128,5)$: U-Net is better by 0.002.
+\end{itemize}
+The differences are small and of the order of one standard deviation across seeds ($\approx 0.02$).
+\begin{table}[H]
+    \centering
+    \small
+    \begin{tabular}{lccc}
+        \toprule
+        Video (frames) & HourGlass $(64,4)$ & U-Net $(64,4)$ & U-Net $-$ HourGlass \\
+        \midrule
+        00029 (507) & $0.696\pm0.061$ & $0.606\pm0.066$ & $-0.090$ \\
+        00079 (323) & $0.941\pm0.013$ & $0.946\pm0.009$ & $+0.005$ \\
+        00089 (52)  & $0.963\pm0.001$ & $0.971\pm0.003$ & $+0.008$ \\
+        00157 (350) & $0.887\pm0.020$ & $0.884\pm0.039$ & $-0.003$ \\
+        00233 (402) & $0.831\pm0.020$ & $0.829\pm0.036$ & $-0.002$ \\
+        \midrule
+        All (mean)  & $0.827\pm0.025$ & $0.799\pm0.024$ & $-0.028$ \\
+        \bottomrule
+    \end{tabular}
+    \caption{Test IoU per video of HourGlass and U-Net $(64,4)$ (mean $\pm$ standard
+             deviation over 3 seeds).}
+    \label{tab:main_videos}
+\end{table}
+
+On a video level, HourGlass $(64,4)$ is better than U-Net $(64,4)$ on the most challenging video (00029),
+with an IoU of 0.696 vs.\ 0.606.
+In Section~\ref{sec:quali} we see that video 00029 is the one with the sliding door, where the frame of the door
+appears in the mask predicted by U-Net (Figure~\ref{fig:qualitative2}). The skip connections may be bringing the edges of the background to the decoder.
+
+U-Net has approximately twice the number of parameters of HourGlass (Table~\ref{tab:main_results}), with the same
+latent representation, and obtains similar results. This is due to the bottleneck block of U-Net and to the decoder blocks,
+which receive twice as many input channels because of the concatenation with the skip connections.
+
+With 3 seeds and 5 videos in the test set, we cannot conclude that one model is consistently better.
+U-Net reaches lower training and validation losses, but this does not translate into a higher test IoU,
+so HourGlass does not generalize worse on this dataset.
 
 \subsection{Effect of the latent size}
-% - Tamaño del latente (latent_size_*.txt): (32,3) -> 128x16x16, (64,4) -> 512x8x8,
-%   (128,5) -> 2048x4x4.
-% - Más profundidad = menos resolución espacial en el latente pero más canales
-%   y mayor campo receptivo.
-% - HourGlass: TODA la información pasa por el latente -> un latente 4x4 pierde
-%   mucho detalle espacial -> ¿bordes más borrosos?
-% - U-Net: las skip connections hacen que el latente sea menos crítico.
-% - Comparar cómo cambia la diferencia HourGlass vs U-Net al bajar la resolución del latente.
 \label{sec:latent_size_effects}
 As seen in Table~\ref{tab:hourglass_latent}, the number of values in the latent representation is constant (32\,768); 
 what changes is its shape. More depth means more channels, less spatial resolution and a greater receptive field.
@@ -1074,77 +1117,60 @@ This may be due to the limited variety of training data (23 videos), which may n
 To summarize, a deeper latent representation does not always contribute to better performance. As seen before, the sweet spot for both HourGlass and U-Net is $(64,4)$.
 Skip connections in U-Net help to recover spatial details lost in the bottleneck, which may make it less sensitive to the latent representation size.
 \subsection{Qualitative results and failure cases}
-% - Figura con predict_plot de HourGlass y U-Net sobre las MISMAS imágenes de test
-%   (seed fija en predict.py), p.ej. una buena y una mala.
-% \begin{figure}[h]
-%     \centering
-%     \includegraphics[width=0.45\linewidth]{output_HourGlass_64_4_aug_seed1/predict_plot_XXXXX_XXXX.png}
-%     \includegraphics[width=0.45\linewidth]{output_UNet_64_4_aug_seed1/predict_plot_XXXXX_XXXX.png}
-%     \caption{...}
-%     \label{fig:qualitative}
-% \end{figure}
-% - Desglose por vídeo (test_metrics.txt): tabla IoU por vídeo.
-%   U-Net (64,4) BN sin aug, seed 42: 00029 -> 0.56; resto 0.81-0.96.
-% - Caso de fallo: vídeo 00029 (puerta corredera): los marcos verticales de la puerta
-%   se confunden con extremidades. Con augmentation mejora pero no desaparece.
-% - Con solo 5 vídeos en test, un vídeo difícil pesa mucho en la media global.
-% - Caso 00157 (predict_plot_00157_0150): con augmentation marca el borde diagonal del
-%   tejado como persona; sin augmentation la silueta es casi perfecta.
-%   Hipótesis: rotaciones/recortes -> el modelo acepta bordes inclinados como persona.
+\label{sec:quali}
+Figure \ref{fig:qualitative1} shows the predicted masks from HourGlass and U-Net. In this video, the person
+is wearing black clothes and is in front of a white wall. This is the reason why the networks could segment almost 
+perfectly her silhouette. For HourGlass, we can observe that the contour is smooth, whereas the one produced
+by the U-Net network preserves better some edges. As we said earlier, the skip connections help the network to
+keep this kind of features of the image, but this property may also be counterproductive. 
+
+Figure \ref{fig:qualitative2} presents the predicted masks from both networks, but for a different frame of another video. 
+In contrast with the previous frame, this one presents a woman in front of a sliding door. This person is wearing 
+clothes of similar color to the background, making it difficult to extract her silhouette. HourGlass can perform a better
+job, getting a smooth pose; on the other hand, since U-Net is influenced by the features preserved in the skip connections
+the borders can get confused with the woman silhouette. We can see that the border of the sliding door is drawn in the predicted
+mask.
+
+\begin{figure}[H]
+    \centering
+    \begin{subfigure}[t]{0.48\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{output_HourGlass_64_4_aug_seed2/predict_plot_00089_0045.png}
+        \caption{HourGlass}
+        \label{fig:qualitative1_hourglass}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.48\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{output_UNet_64_4_aug_seed2/predict_plot_00089_0045.png}
+        \caption{U-Net}
+        \label{fig:qualitative1_unet}
+    \end{subfigure}
+    \caption{Resulting masks from HourGlass and U-Net for frame 0045 of video 00089.}
+    \label{fig:qualitative1}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \begin{subfigure}[t]{0.48\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{output_HourGlass_64_4_aug_seed2/predict_plot_00029_0272.png}
+        \caption{HourGlass}
+        \label{fig:qualitative2_hourglass}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.48\linewidth}
+        \centering
+        \includegraphics[width=\linewidth]{output_UNet_64_4_aug_seed2/predict_plot_00029_0272.png}
+        \caption{U-Net}
+        \label{fig:qualitative2_unet}
+    \end{subfigure}
+    \caption{Resulting masks from HourGlass and U-Net for frame 0272 of video 00029.}
+    \label{fig:qualitative2}
+\end{figure}
 
 \subsection{Effect of data leakage}
 \label{sec:leakage_results}
-% Remitir a la Sección~\ref{sec:leakage} para la explicación del problema.
-%
-% IDEA CENTRAL: no comparar la test loss absoluta entre splits (las ejecuciones
-% antiguas no tenían BN ni augmentation y muchas no aprendieron), sino el
-% GAP entre train y test dentro de cada split.
-% - Frame-level: train y test casi iguales (test/train ~1.2) -> el test se
-%   comporta como datos ya vistos (interpolación entre frames vecinos).
-% - Video-level: test 3-5 veces mayor que train -> aparece el gap normal entre
-%   datos vistos y no vistos.
-%
-% Tabla (losses BCE). Fuentes:
-% - Frame-level: ablations/1_frameSplit_noBN/*/training_history_*.csv,
-%   ÚLTIMA época (no había validación; elegir el mínimo de test sería hacer trampa).
-% - Video-level: output_*_aug_seed{1,2,3}/training_history_*.csv, época elegida
-%   por la val loss. Rango de las 3 semillas.
-% \begin{table}[ht]
-%     \centering
-%     \small
-%     \begin{tabular}{llccc}
-%         \toprule
-%         Model & Split & Train loss & Test loss & Test / Train \\
-%         \midrule
-%         U-Net (32, 3)     & Frame-level & 0.048       & 0.057       & 1.2 \\
-%         U-Net (32, 3)     & Video-level & 0.055--0.075 & 0.23--0.29 & 3.4--4.9 \\
-%         \bottomrule
-%     \end{tabular}
-%     \caption{Train and test loss (BCE) with the frame-level and video-level splits.}
-%     \label{tab:leakage_results}
-% \end{table}
-%
-% Ideas para la discusión:
-% - Con el split por frames, el test loss es casi igual al train loss: el modelo
-%   no se está evaluando en datos nuevos. Las métricas del template eran engañosas.
-% - Con el split por vídeo el test loss es 3-5x el train -> generalizar a personas/
-%   vídeos nuevos es bastante más difícil de lo que parecía.
-% - Misma arquitectura (U-Net (32,3)) en ambos splits -> lo único que cambia es el split
-%   (y BN/augmentation/épocas, ver limitaciones).
-% - Curvas: poner lado a lado convergence_plot.png de
-%   ablations/1_frameSplit_noBN/output_UNet_32_3 (curvas pegadas) y
-%   output_UNet_32_3_aug_seed1 (curvas separadas). Opcional pero muy visual.
-%
-% Limitaciones (decirlas):
-% - Las configuraciones no son idénticas: el video-level lleva BN, augmentation,
-%   30 épocas y scheduler; el frame-level no. Por eso se compara el gap, no el valor.
-% - Con augmentation la train loss se mide sobre imágenes aumentadas (algo más
-%   difícil) -> si acaso el gap real es todavía mayor.
-% - Del split antiguo no hay IoU/Dice (no se calculaban). Se podría reevaluar
-%   los .pth antiguos sobre su test_data.csv en el cluster (opcional).
-% - Varias ejecuciones antiguas (HourGlass (64,4), (128,4), U-Net (64,4), (128,5))
-%   no aprendieron (loss ~0.65) -> problema de entrenamiento, se resolvió con BN
-%   (Sección~\ref{sec:batchnorm}); no se usan aquí.
 As explained in Section~\ref{sec:leakage}, the original frame-level split places neighbouring frames of the same video in both training and test sets.
 To quantify its effect, we compared the train and test losses of the same architecture (U-Net with 32 base features and depth 3), under both splits.
 
@@ -1176,7 +1202,6 @@ Figure~\ref{fig:leakage_curves} shows the convergence of the training and test l
      \label{tab:leakage_results}
  \end{table}
 
-
 It is clearly seen that the frame-level split leads to a test loss that closely follows the training loss, indicating
 that the model is evaluated on data very similar to what it has already seen.
 On the other hand, the video-level split shows us a significant gap between the training and test loss, which is what one would expect when evaluating on unseen data.
@@ -1188,56 +1213,6 @@ while the frame-level split does not. Therefore, we compare the gap rather than 
 All the remaining resylts are obtained with the video-level split, which is the appropiate way to evaluate the model's generalization capabilities.
 \subsection{Effect of Batch Normalization}
 \label{sec:bn_results}
-% Remitir a la Sección~\ref{sec:batchnorm} (qué es BN y dónde está en el bloque).
-%
-% IDEA CENTRAL: sin BN la red no entrena de forma fiable; con BN entrena siempre.
-% Además, el data augmentation solo es viable con BN.
-%
-% Datos: ablaciones de U-Net (64, 4), split por vídeo, 20 épocas, lr fijo 1e-3,
-% sin scheduler, 1 ejecución por caso. Carpetas ablations/2_ a 5_.
-% Losses en la época elegida por validación; IoU/Dice solo de las que tienen
-% test_metrics.txt (4_ y 5_).
-% \begin{table}[ht]
-%     \centering
-%     \small
-%     \begin{tabular}{llcccc}
-%         \toprule
-%         BN & Augmentation & Train loss (first $\rightarrow$ last) & Val loss & Test loss & IoU \\
-%         \midrule
-%         No  & No  & 0.625 $\rightarrow$ 0.217 & 0.388 & 0.743 & -- \\
-%         No  & Yes & 0.675 $\rightarrow$ 0.677 & 0.678 & 0.646 & -- \\
-%         Yes & No  & 0.252 $\rightarrow$ 0.041 & 0.151 & 0.228 & 0.782 \\
-%         Yes & Yes & 0.363 $\rightarrow$ 0.068 & 0.138 & 0.231 & 0.781 \\
-%         \bottomrule
-%     \end{tabular}
-%     \caption{Effect of Batch Normalization and data augmentation on U-Net (64, 4)
-%              (20 epochs, constant learning rate, one run per configuration).}
-%     \label{tab:bn_results}
-% \end{table}
-% (Alternativa de formato: tabla 2x2 con BN en filas y augmentation en columnas.)
-%
-% Ideas para la discusión:
-% - Sin BN, sin aug: aprende, pero mal: train baja lento (0.22 al final) y
-%   test 0.74 en la mejor época por val -> no generaliza.
-% - Sin BN, con aug: entrenamiento "muerto": loss plana en ~0.676 desde la
-%   época 0 -> predice lo mismo para todos los píxeles (ReLUs muertas, gradiente ~0).
-% - Con BN: los dos casos entrenan; la loss arranca mucho más baja (0.25-0.36
-%   vs 0.63-0.68) y el test baja de 0.74 a 0.23.
-% - El augmentation solo es viable con BN: las imágenes aumentadas son más
-%   variadas (color, recortes, rotaciones) y sin normalizar las activaciones
-%   la red no consigue empezar a aprender. Enlazar con Sección~\ref{sec:augmentation}.
-% - Contexto: sin BN se quedaron muertos 5 de 7 entrenamientos (incluye los del
-%   split por frames: HourGlass (64,4), (128,4), U-Net (64,4), (128,5) y el de aug);
-%   con BN, 0 de todos los entrenamientos hechos (18 del run_exp + ablaciones).
-%
-% Figura opcional: curvas de convergencia de las 4 ablaciones (2x2), mismo eje Y,
-% como la de leakage (figures/make_leakage_plot.py se puede adaptar).
-%
-% Limitaciones (decirlas):
-% - 20 épocas, lr fijo, sin scheduler, 1 ejecución por caso (4_ y 5_ con seed 42;
-%   2_ y 3_ sin seed fija) -> resultado cualitativo, no una media.
-% - Las de BN con y sin aug dan IoU casi igual (0.782 vs 0.781): el efecto del
-%   augmentation se discute en la sección siguiente (Effect of data augmentation).
 
 To evaluate the effect of Batch Normalization (Section~\ref{sec:batchnorm}), we trained U-Net (64, 4) with 
 and without BN, and with and without data augmentation. Unlike the final experiments, these ablation studies
@@ -1262,8 +1237,6 @@ Table~\ref{tab:bn_results} summarizes the results.
              validation loss.}
     \label{tab:bn_results}
 \end{table}
-% Figura con las curvas de las 4 ablaciones (generada con figures/make_bn_plot.py).
-% Muévela donde quieras dentro de la sección y cítala con Figure~\ref{fig:bn_curves}.
 \begin{figure}[H]
     \centering
     \includegraphics[width=\linewidth]{figures/bn_curves.pdf}
@@ -1283,60 +1256,95 @@ Since each configuration was trained once, these results should be taken as
 qualitative. The effect of data augmentation is discussed in the next section.
 \subsection{Effect of data augmentation}
 \label{sec:aug_results}
-% - Mismo modelo con BN, AUGMENT = False vs True (ablations/4_ vs ablations/5_).
-% - Mismo split (mismos vídeos de val y test) -> comparación justa.
-% - Mirar: gap train vs val/test (debería reducirse), época del mejor modelo
-%   (con augmentation suele tardar más -> ¿hacen falta más épocas?).
-% - Comparar predict_plot de las mismas imágenes (fijar np.random.seed en predict.py).
-% - ¿Pasa de segmentar por color a segmentar la silueta?
-%
-% SETUP DE ESTA COMPARACIÓN (decirlo explícitamente en el texto):
-% - U-Net (64,4) con BN, seed 42 en ambos casos, 20 épocas, lr fijo 1e-3 (sin scheduler).
-%   Es el setup ANTERIOR al de la comparación principal (30 épocas + scheduler).
-% - Misma seed -> mismos pesos iniciales y mismo orden de batches; solo cambia la augmentation.
-% - Carpetas: ablations/4_UNet64-4_BN_noAug_seed42 vs ablations/5_UNet64-4_BN_aug_seed42.
-%
-% \begin{table}[h]
-%     \centering
-%     \begin{tabular}{lcccccc}
-%         \toprule
-%         & Best epoch & Train & Val & Test & IoU & Dice \\
-%         \midrule
-%         Without augmentation & 11 & 0.049 & 0.151 & 0.228 & 0.782 & 0.867 \\
-%         With augmentation    & 19 & 0.068 & 0.138 & 0.231 & 0.781 & 0.871 \\
-%         \bottomrule
-%     \end{tabular}
-%     \caption{Effect of data augmentation (U-Net (64,4), BN, seed 42, 20 epochs).
-%     Losses (BCE) at the best epoch selected by validation.}
-%     \label{tab:aug_results}
-% \end{table}
-%
-% IoU por vídeo (sin aug -> con aug):
-%   00029 (507 fr.) 0.56 -> 0.66 (+0.10)   <- vídeo difícil (puerta corredera), mejora
-%   00079 (323 fr.) 0.94 -> 0.95
-%   00089 ( 52 fr.) 0.96 -> 0.97
-%   00157 (350 fr.) 0.90 -> 0.76 (-0.14)   <- empeora: marca el borde del tejado como persona
-%                                             (predict_plot_00157_0150)
-%   00233 (402 fr.) 0.81 -> 0.79
-% Std del IoU entre imágenes: 0.169 -> 0.128 (más homogéneo).
-%
-% CONCLUSIONES A ESCRIBIR:
-% - IoU medio igual (0.782 vs 0.781): la augmentation REDISTRIBUYE el error entre vídeos,
-%   no lo reduce en media. Mejora el vídeo más difícil, empeora otro, reduce la varianza.
-% - Mejor época = 19 = la última -> con aug el modelo aún no había convergido;
-%   20 épocas probablemente insuficientes (motivo para pasar a 30, ver Sección~\ref{sec:scheduler}).
-% - Pico de inestabilidad en la época 17: test loss 1.40, val 0.37, train sin cambios;
-%   se recupera en la época 18. Probable mal paso del optimizador con lr fijo 1e-3
-%   (desajusta las running stats de BN) -> motivo para el scheduler.
-% - Variabilidad entre seeds del MISMO orden que el efecto de la augmentation:
-%   dos runs con aug y seeds distintas: test loss en best epoch 0.175 (sin seed) vs 0.231 (seed 42).
-%   -> con una sola seed no se puede concluir; ver resultados con 3 seeds.
-% - Antes (sin BN) la augmentation parecía clave porque el modelo segmentaba por color;
-%   con BN el modelo sin augmentation ya segmenta bien la mayoría de vídeos.
+
+U-Net (64, 4) with Batch Normalization was trained with and without data augmentation, using the same seed (42) for both runs.
+This ensures that the initial weights and the order of batches are the same in both runs. It was trained for 20 epochs with a fixed 
+learning rate of $10^{-3}$ (see Section~\ref{sec:setup}).
+\begin{table}[H]
+    \centering
+    \small
+    \begin{tabular}{lcccccc}
+        \toprule
+        & Best epoch & Train & Val & Test & IoU & Dice \\
+        \midrule
+        Without augmentation & 11 & 0.049 & 0.151 & 0.228 & 0.782 & 0.867 \\
+        With augmentation    & 19 & 0.068 & 0.138 & 0.231 & 0.781 & 0.871 \\
+        \bottomrule
+    \end{tabular}
+    \caption{Effect of data augmentation (U-Net (64,4), BN, seed 42, 20 epochs, constant
+             learning rate). Losses (BCE) at the best epoch selected by validation.}
+    \label{tab:aug_results}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=\linewidth]{figures/aug_curves.pdf}
+    \caption{Convergence of U-Net (64,4) with BN and seed 42, (a) without and (b) with
+             data augmentation. Both panels share the same y-axis, clipped at 0.6; the
+             test loss of (b) reaches 1.41 at epoch 17. Best epochs: 11 (a) and 19 (b).}
+    \label{fig:aug_curves}
+\end{figure}
+
+From Table~\ref{tab:aug_results}, the average IoU barely changes (0.782 vs 0.781). The augmentation
+does not improve the average performance, but it redistributes the error (Table~\ref{tab:aug_videos}): it improves the most challenging video (00029, with +0.10),
+while it worsens another (00157, with $-0.14$).
+The performance is more homogeneous across videos, as the standard deviation of IoU across test images decreases from 0.169 to 0.128.
+Augmentation also reduces the gap between validation and training loss at the best epoch (from 0.102 to 0.070; see Figure~\ref{fig:aug_curves}),
+as the validation loss decreases from 0.151 to 0.138 and the training loss increases from 0.049 to 0.068.
+The increase of the training loss is expected, since the augmented images are more challenging than the original ones.
+
+\begin{table}[H]
+    \centering
+    \small
+    \begin{tabular}{lccc}
+        \toprule
+        Video (frames) & Without augmentation & With augmentation & Change \\
+        \midrule
+        00029 (507) & 0.56 & 0.66 & $+0.10$ \\
+        00079 (323) & 0.94 & 0.95 & $+0.01$ \\
+        00089 (52)  & 0.96 & 0.97 & $+0.01$ \\
+        00157 (350) & 0.90 & 0.76 & $-0.14$ \\
+        00233 (402) & 0.81 & 0.79 & $-0.02$ \\
+        \midrule
+        All (mean)  & 0.782 & 0.781 & $-0.001$ \\
+        Std across images & 0.169 & 0.128 & $-0.041$ \\
+        \bottomrule
+    \end{tabular}
+    \caption{Test IoU per video with and without data augmentation (same runs as
+             Table~\ref{tab:aug_results}).}
+    \label{tab:aug_videos}
+\end{table}
+
+With data augmentation, the best epoch is 19, while without augmentation it is 11. 
+It suggests that the model with augmentation has not yet converged after 20 epochs, and more epochs may be needed.
+This was the motivation to increase the number of epochs to 30 in the main experiments (see Section~\ref{sec:scheduler}).
+We kept data augmentation in the main experiments, since it reduces the overfitting and improves the performance on the most challenging video (00029).
+Since each configuration was trained only once, these results should be taken as qualitative.
 
 \section{Conclusions}
+In this practical work, we implemented a HourGlass network and a U-Net and compared
+them on a person-segmentation task with three sizes and three seeds each. U-Net
+reached a lower training and validation loss, and its training loss decreased
+faster in the first epochs (Section~\ref{sec:main_results}). However, its test IoU
+was not consistently higher, because the differences between the two architectures
+were similar to the variation between seeds, so we cannot claim that one is clearly
+better. For both networks, the configuration $(64,4)$ offered the best trade-off,
+since the largest model, $(128,5)$, used about 16 times more parameters without
+improving the results (Section~\ref{sec:latent_size_effects}).
 
-% Referencias. Citar en el texto con \cite{ronneberger2015unet}, \cite{ioffe2015batchnorm}.
+Several choices mattered more than the architecture. Splitting by video instead
+of by frame avoided data leakage and showed a much higher, more realistic test
+loss (Section~\ref{sec:leakage_results}). In our runs, training without Batch
+Normalization was much less reliable (Section~\ref{sec:bn_results}). Data
+augmentation did not change the mean IoU, but made the results more even across
+images (Section~\ref{sec:aug_results}). Finally, the error depends strongly on the
+video, since some videos present an easy configuration to work with and others
+cause the network to fail, like video 00029 (Section~\ref{sec:quali}).
+
+These conclusions are limited by the small number of seeds and by the test set,
+which contains only five videos. More videos, or more seeds, would be needed to
+confirm the differences between the models.
+
 \begin{thebibliography}{9}
 \bibitem{ronneberger2015unet}
 O.~Ronneberger, P.~Fischer, and T.~Brox.
@@ -1348,8 +1356,6 @@ S.~Ioffe and C.~Szegedy.
 \newblock Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift.
 \newblock In \emph{ICML}, 2015.
 
-% Opcional: Newell et al., "Stacked Hourglass Networks for Human Pose Estimation", ECCV 2016
-% (origen de la arquitectura HourGlass), y la fuente del dataset si el profesor la da.
 \end{thebibliography}
 
 \end{document}

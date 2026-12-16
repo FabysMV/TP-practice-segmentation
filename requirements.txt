@@ -1,0 +1,11 @@
+# Tested with Python 3.12 on the Ensimag GPU cluster
+torch
+torchvision
+numpy
+opencv-python
+scikit-learn
+imutils
+matplotlib
+pandas
+tqdm
+PyQt5

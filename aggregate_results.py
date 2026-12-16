@@ -1,5 +1,6 @@
 # Recopila los resultados por semilla de UNet y HourGlass y genera
-# tablas y graficas con media y desviacion estandar en results_plots/.
+# tablas y graficas con media y desviacion estandar en results_plots/
+# (incluidas loss_curves_HourGlass.png y loss_curves_UNet.png, usadas en el informe).
 #
 # Uso:  python aggregate_results.py
 #
@@ -112,6 +113,43 @@ def plot_curves(curves):
     plt.close(fig)
 
 
+LOSS_COLORS = {"train_loss": "#2a78d6", "val_loss": "#eb6834", "test_loss": "#4a3aa8"}
+
+
+def plot_model_curves(curves):
+    """Una figura por red (figuras del informe): train / val / test loss por configuracion."""
+    configs = configurations(curves)
+    # mismo eje Y para las dos redes, para poder compararlas
+    ymax = max((curves[f"{k}_mean"] + curves[f"{k}_std"]).max() for k in LOSSES) * 1.05
+    for model in COLORS:
+        dm = curves[curves.model == model]
+        if dm.empty:
+            continue
+        fig, axes = plt.subplots(1, len(configs), figsize=(4.5 * len(configs), 4.2),
+                                 sharey=True, squeeze=False)
+        for col, (features, depth) in enumerate(configs):
+            ax = axes[0, col]
+            d = dm[(dm.features == features) & (dm.depth == depth)]
+            for loss, label in LOSSES.items():
+                mean, std = d[f"{loss}_mean"], d[f"{loss}_std"]
+                ax.plot(d.epoch, mean, color=LOSS_COLORS[loss], linewidth=2, label=label)
+                ax.fill_between(d.epoch, mean - std, mean + std, color=LOSS_COLORS[loss],
+                                alpha=0.2, linewidth=0)
+            ax.set_title(f"features={features}, depth={depth}")
+            ax.set_xlabel("epoch")
+            ax.set_ylim(0, ymax)
+            ax.grid(color="#e5e5e5", linewidth=0.8)
+            ax.spines[["top", "right"]].set_visible(False)
+        axes[0, 0].set_ylabel("loss (BCE)")
+        handles, labels = axes[0, 0].get_legend_handles_labels()
+        fig.legend(handles, labels, loc="upper center", ncol=len(labels), frameon=False)
+        fig.text(0.01, 0.97, model, fontweight="bold", fontsize=12, va="top")
+        fig.text(0.5, 0.01, "Line: mean over seeds. Band: ±1 standard deviation.", ha="center", fontsize=9)
+        fig.tight_layout(rect=(0, 0.04, 1, 0.88))
+        fig.savefig(os.path.join(OUT, f"loss_curves_{model}.png"), dpi=200)
+        plt.close(fig)
+
+
 def plot_metrics(seeds, summary):
     """IoU y Dice en test: media ± std y el valor de cada semilla."""
     configs = configurations(summary)
@@ -164,6 +202,7 @@ def main():
     summary.to_csv(os.path.join(OUT, "summary_mean_std.csv"), index=False)
 
     plot_curves(curves)
+    plot_model_curves(curves)
     plot_metrics(seeds, summary)
 
     print(summary.to_string(index=False, float_format="%.4f"))
