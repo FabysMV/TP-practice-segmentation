@@ -10,3 +10,11 @@ __pycache__/
 *.fdb_latexmk
 *.synctex.gz
 *.out
+# IDE / OS / local configuration
+.DS_Store
+.Rhistory
+.idea/
+.vscode/
+pyproject.toml
+pyrefly.toml
+pyrightconfig.json
